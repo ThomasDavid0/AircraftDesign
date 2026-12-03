@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from itertools import chain
+from pathlib import Path
 
 import geometry as g
 
@@ -23,8 +24,18 @@ class Wings:
     def __getitem__(self, i):
         return self.wings[i]
 
-    def avl_component(self, component_id: int, atm: Atmosphere, u: float):
-        return list(chain(*[w.dump_avl(component_id, self.offset, atm, u) for w in self.wings]))
+    def avl_component(
+        self,
+        component_id: int,
+        atm: Atmosphere | None,
+        u: float | None,
+        workspace: Path | str | None = None,
+    ):
+        return list(
+            chain(
+                *[w.dump_avl(component_id, self.offset, atm, u, workspace) for w in self.wings]
+            )
+        )
 
     def plot(self, npoints: int = 100, shift: g.Point = None, fig=None, mode="lines"):
         for wing in self.wings:

@@ -237,8 +237,9 @@ class Wing:
         translate: g.Point = None,
         atm: Atmosphere | None = None,
         u: float | None = None,
+        workspace: Path | str | None = None,
     ):
-
+        """AVL surface lines; airfoil files go to workspace (AVL_WORKSPACE if None)."""
         odata = [""]
 
         for i, p in enumerate(self.panels):
@@ -255,6 +256,7 @@ class Wing:
                 sspace=0.0 if i == 0 and len(self.panels) > 1 else 2.0,
                 atm=atm,
                 u=u,
+                workspace=workspace,
             )
 
         return odata
@@ -264,7 +266,10 @@ class Wing:
             # iYsym 0: symmetric panels are mirrored with YDUPLICATE instead
             "ACDesWing", 0, 0, 0, 0, self.S, self.smc, self.b, self.smc / 4, 0, 0
         )[1:]
-        Path(file).write_text("\n".join(avl_header + self.dump_avl()))
+        # airfoil files go next to the geometry file, where AVL looks for them
+        Path(file).write_text(
+            "\n".join(avl_header + self.dump_avl(workspace=Path(file).parent))
+        )
 
     def run_avl(self, cls: npt.ArrayLike, workspace: Path | str | None = None):
         """Run AVL on this wing alone at each CL.

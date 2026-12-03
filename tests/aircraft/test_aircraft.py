@@ -126,3 +126,13 @@ def test_airspeed_sweep_grid(aircraft, monkeypatch):
 def test_calculate_design_point_needs_propulsion(aircraft):
     with pytest.raises(ValueError, match="propulsion"):
         aircraft.calculate_design_point(None, 20)
+
+
+def test_dump_avl_writes_airfoil_files_to_workspace(aircraft, tmp_path, monkeypatch):
+    import acdesign.environment
+
+    monkeypatch.setattr(acdesign.environment, "AVL_WORKSPACE", str(tmp_path / "default"))
+    lines = aircraft.dump_avl(workspace=tmp_path / "ws")
+    afiles = {l for l in lines if l.endswith(".dat")}
+    assert afiles == {p.name for p in (tmp_path / "ws").glob("*.dat")} == {"SG6041.dat", "SD8020.dat"}
+    assert not (tmp_path / "default").exists()

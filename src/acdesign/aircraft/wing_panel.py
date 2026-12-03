@@ -1,6 +1,7 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import overload
 
 import geometry as g
@@ -236,7 +237,11 @@ class WingPanel:
         sspace: float = 1.0,
         atm: Atmosphere | None = None,
         u: float | None = None,
+        workspace: Path | str | None = None,
     ):
+        """AVL SURFACE lines for this panel. Airfoil .dat files named by AFILE are
+        written to workspace (AVL_WORKSPACE if None), which must be the directory
+        AVL runs in."""
         shift = shift or g.P0()
         odata = []
 
@@ -277,7 +282,7 @@ class WingPanel:
             if airfoil.name != "flat":
                 # AVL reads the file name up to the first space
                 dat_file = re.sub(r"[^\w.-]", "_", airfoil.name) + ".dat"
-                airfoil.dump_selig(avl_workspace() / dat_file)
+                airfoil.dump_selig(avl_workspace(workspace) / dat_file)
                 odata += kwdict["AFILE"](None, None, dat_file)
 
             if self.control is not None:

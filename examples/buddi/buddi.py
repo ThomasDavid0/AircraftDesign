@@ -87,7 +87,7 @@ buddi = Aircraft(
 
 if __name__ == "__main__":
     out = Path(__file__).parent / "buddi.avl"
-    out.write_text("\n".join(buddi.dump_avl(Atmosphere.alt(0), 20)))
+    out.write_text("\n".join(buddi.dump_avl(Atmosphere.alt(0), 20, out.parent)))
     print(f"Wrote {out}")
     print(f"S={buddi.S:.3f} m^2, b={buddi.b:.2f} m, cr={cr:.3f} m, ct={ct:.3f} m")
     buddi.plot().show()

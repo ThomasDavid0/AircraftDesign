@@ -5,8 +5,10 @@ from loguru import logger
 
 from acdesign.environment import AVL_PROGRAM, avl_workspace
 
-# AVL output that means the run did not do what was asked.
-_FATAL_MARKERS = ("Open error on file", "File not processed")
+# AVL output that means the run did not do what was asked. A missing AFILE
+# prints "File OPEN error" and "Airfoil file not found", then AVL carries on
+# with a flat plate.
+_FATAL_MARKERS = ("Open error on file", "File not processed", "File OPEN error", "not found")
 
 
 class AVLError(RuntimeError):
@@ -28,7 +30,8 @@ def run_avl(
 
     Raises:
         AVLError: AVL failed to start, timed out, exited with an error, printed
-            anything on stderr, printed an ERROR, or could not open a file.
+            anything on stderr, printed an ERROR, could not open a file, or
+            reported that something was "not found".
             Other "**" messages from AVL are logged as warnings.
     """
     workspace = avl_workspace(workspace)

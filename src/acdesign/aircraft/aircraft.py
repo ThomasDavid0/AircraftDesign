@@ -64,8 +64,16 @@ class Aircraft:
             fig = component.plot(npoints, shift, fig, mode)
         return fig
 
-    def dump_avl(self, atm: Atmosphere | None = None, u: float | None = None):
+    def dump_avl(
+        self,
+        atm: Atmosphere | None = None,
+        u: float | None = None,
+        workspace: Path | str | None = None,
+    ):
         """Dump the AVL geometry file lines.
+
+        Airfoil .dat files are written to workspace (AVL_WORKSPACE if None): it
+        must be the directory AVL is run from, as the file names are relative.
 
         With atm and u, each section's incidence and lift slope are set from its
         polar at the local Re, so the file is only valid for that operating point.
@@ -86,7 +94,10 @@ class Aircraft:
         )[1:]
         avl_components = list(
             chain(
-                *[c.avl_component(i + 1, atm, u) for i, c in enumerate(self.components)]
+                *[
+                    c.avl_component(i + 1, atm, u, workspace)
+                    for i, c in enumerate(self.components)
+                ]
             )
         )
         return avl_header + avl_components
@@ -173,7 +184,9 @@ class Aircraft:
         cl = self.mass.m[0] * G * load_factor / (0.5 * atm.rho * u**2 * self.S)
         logger.info(f"Creating case u={u:.2f} m/s, cl={cl:.2f}")
 
-        Path(avl_workspace, "geom.avl").write_text("\n".join(self.dump_avl(atm, u)))
+        Path(avl_workspace, "geom.avl").write_text(
+            "\n".join(self.dump_avl(atm, u, avl_workspace))
+        )
 
         logger.info("Running AVL")
 
