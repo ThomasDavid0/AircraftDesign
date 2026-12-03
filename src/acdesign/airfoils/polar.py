@@ -258,14 +258,6 @@ class UIUCPolar:
         )
         return pd.concat({k: v.rename(k) for k, v in gb["value"]}, axis=1).reset_index()
 
-    def stall(self, re: npt.ArrayLike, n_cl=50, clipre: bool = True) -> pd.Series:
-        df = self.lookup(re, cl_or_alpha="sweep", n_cl=n_cl, clipre=clipre)
-        df = df.loc[~df.lift_warning.astype(bool)]
-
-        return df.groupby("re").apply(
-            lambda x: x.loc[x.cl.idxmax()], include_groups=False
-        )
-
     @staticmethod
     def from_files(name, lft, drg):
         with open(lft, "r") as f:

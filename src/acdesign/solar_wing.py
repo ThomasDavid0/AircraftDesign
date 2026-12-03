@@ -1,12 +1,10 @@
 from dataclasses import dataclass
-from typing import Literal
 
 import geometry as g
 import numpy as np
-import numpy.typing as npt
 import pandas as pd
 import plotly.graph_objects as go
-from scipy.interpolate import RegularGridInterpolator, interp1d, make_interp_spline
+from scipy.interpolate import make_interp_spline
 from scipy.optimize import root_scalar
 
 from acdesign.aircraft import Aircraft
@@ -14,18 +12,8 @@ from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import WingPanel
 from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
-from acdesign.performance.propulsion import (
-    ConstantPropeller,
-    FactorMotor,
-    PropulsionSystem,
-)
 
-pw = 0.13
-propulsion = PropulsionSystem(
-    propeller=ConstantPropeller(0.5, 3000),
-    motor=FactorMotor(0.65),
-)
-atm = Atmosphere.alt(0)
+pw = 0.13  # solar cell width and length, m
 
 
 @dataclass
@@ -319,174 +307,9 @@ class SolarWing:
         fig = fig.update_layout(yaxis=dict(scaleanchor="x", scaleratio=1))
         return fig
 
-    def drag(
-        self, atm: Atmosphere, v: npt.ArrayLike, lift: npt.ArrayLike, n: float = 50
-    ):
-        cls = self.aero.get_cl(atm, v, lift)
-
-        loads, sloads = self.wing.run_avl(
-            cls, ylocs=np.linspace(0, 1, n), sections=[self.aero.polars[0]] * n
-        )
-
-        wing_results = self.aero(atm, v, lift, sloads[-1], n=50, mode="oto")
-
-        Cd = loads.CDind + wing_results.Cd0
-        return 0.5 * atm.rho * v**2 * self.wing.S * Cd
-
     @property
     def solar_power(self):
         return self.npanels * self.cell_power
-
-    def run(
-        self, mass: npt.ArrayLike, airspeed: npt.ArrayLike, atm: Atmosphere, n: int = 50
-    ):
-        odf = pd.DataFrame(dict(mass=mass, airspeed=airspeed, lift=mass * 9.81))
-
-        odf = odf.assign(cl=self.aero.get_cl(atm, airspeed, odf.lift))
-
-        loads, sloads = self.wing.run_avl(
-            odf.cl, ylocs=np.linspace(0, 1, n), sections=[self.aero.polars[0]] * n
-        )
-
-        odf = pd.concat([odf, loads.loc[:, ["CDind", "CDff", "e"]]], axis=1)
-
-        # TODO just taking the last sload here, wont work if cl is 0.
-        aero = self.aero(atm, odf.airspeed, odf.lift, sloads[-1], n=50, mode="oto")
-
-        odf = odf.merge(
-            aero.loc[:, ["wing_l", "fs_v", "Cd0"]],
-            left_on=["lift", "airspeed"],
-            right_on=["wing_l", "fs_v"],
-        )
-
-        odf = odf.assign(Cd=odf.CDind + odf.Cd0)
-        odf = odf.assign(drag=0.5 * atm.rho * odf.airspeed**2 * self.wing.S * odf.Cd)
-
-        odf = odf.assign(
-            power=self.propulsion(atm, odf.airspeed, odf.drag),
-            solar_power=self.solar_power,
-        )
-
-        return odf
-
-    def power_interpolator(
-        self,
-        atm: Atmosphere,
-        mass: npt.ArrayLike,
-        airspeed: npt.ArrayLike,
-        method: Literal[
-            "linear", "nearest", "slinear", "cubic", "quintic", "pchip"
-        ] = "cubic",
-        n: int = 50,
-    ):
-        indf = pd.DataFrame(
-            np.array(np.meshgrid(mass, airspeed)).reshape(2, -1).T,
-            columns=["mass", "airspeed"],
-        )
-
-        results = self.run(indf.mass, indf.airspeed, atm, n)
-
-        return RegularGridInterpolator(
-            (mass, airspeed),
-            results.power.values.reshape(len(airspeed), len(mass)).T,
-            method=method,
-        )
-
-    def max_mass(
-        self,
-        airspeed: npt.ArrayLike,
-        atm: Atmosphere,
-        min_mass: float = 6,
-        max_mass: float = 15,
-    ):
-        masses = np.linspace(min_mass, max_mass, 30)
-
-        mass, u = np.meshgrid(masses, np.atleast_1d(airspeed), indexing="ij")
-        mass, u = mass.flatten(), u.flatten()
-
-        odf = self.run(mass, u, atm)
-
-        surplus = odf.solar_power > odf.power
-
-        return odf.loc[surplus].groupby("airspeed").max().mass
-
-
-@dataclass
-class SolarWingResults:
-    data: pd.DataFrame
-    power_interpolator: (
-        RegularGridInterpolator  # given mass and airspeed, calculate power
-    )
-
-    @staticmethod
-    def from_dataframe(
-        df: pd.DataFrame,
-        method: Literal[
-            "linear", "nearest", "slinear", "cubic", "quintic", "pchip"
-        ] = "cubic",
-    ):
-        mass = np.sort(df.mass.unique())
-        airspeed = np.sort(df.airspeed.unique())
-        power_interpolator = RegularGridInterpolator(
-            (mass, airspeed),
-            df.power.values.reshape(len(airspeed), len(mass)).T,
-            method=method,
-            bounds_error=False,
-        )
-
-        return SolarWingResults(
-            df,
-            power_interpolator,
-        )
-
-    @staticmethod
-    def build(
-        wing: SolarWing,
-        mass: npt.ArrayLike,
-        airspeed: npt.ArrayLike,
-        atm: Atmosphere,
-        method: Literal[
-            "linear", "nearest", "slinear", "cubic", "quintic", "pchip"
-        ] = "cubic",
-        n: int = 50,
-    ):
-        indf = pd.DataFrame(
-            np.array(np.meshgrid(mass, airspeed)).reshape(2, -1).T,
-            columns=["mass", "airspeed"],
-        )
-
-        results = wing.run(indf.mass, indf.airspeed, atm, n)
-
-        return SolarWingResults.from_dataframe(results, method)
-
-    @property
-    def masses(self):
-        return self.power_interpolator.grid[0]
-
-    @property
-    def airspeeds(self):
-        return self.power_interpolator.grid[1]
-
-    def get_mass(
-        self,
-        airspeed: npt.ArrayLike,
-        power: npt.ArrayLike,
-        kind: Literal["linear", "cubic", "quadratic"] = "quadratic",
-    ):
-        """Given airspeed and power, get max mass that can be flown"""
-        indf = pd.DataFrame(
-            np.array(np.meshgrid(self.masses, airspeed)).reshape(2, -1).T,
-            columns=["mass", "airspeed"],
-        )
-        indf = indf.assign(power=self.power_interpolator((indf.mass, indf.airspeed)))
-
-        results = indf.groupby("airspeed").apply(
-            lambda df: interp1d(df.power, df.mass, kind, bounds_error=False)(power),
-            include_groups=False,
-        )
-        return results.rename("mass").reset_index().assign(power=power).astype(float)
-
-
 
 
 def assess_solar_performance(

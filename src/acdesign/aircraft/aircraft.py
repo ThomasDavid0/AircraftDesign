@@ -27,7 +27,7 @@ class Aircraft:
     ref_wing: int  # index of component to use for reference area, span, and chord
     reference_point: g.Point
     mass: g.Mass
-    propulsion: PropulsionSystem
+    propulsion: PropulsionSystem | None = None
     cd0_offset: float = 0.0
 
     @property
@@ -58,8 +58,13 @@ class Aircraft:
             fig = component.plot(npoints, shift, fig, mode)
         return fig
 
-    def dump_avl(self, atm: Atmosphere, u: float):
-        """Only dump for one operating point as the section cl vs alpha and alpha 0 is adjusted for each local re"""
+    def dump_avl(self, atm: Atmosphere | None = None, u: float | None = None):
+        """Dump the AVL geometry file lines.
+
+        With atm and u, each section's incidence and lift slope are set from its
+        polar at the local Re, so the file is only valid for that operating point.
+        Without them, sections use their camber line only.
+        """
         avl_header = kwdict["HEADER"](
             self.name,
             0,
@@ -176,6 +181,8 @@ class Aircraft:
         case_name: str | None = None,
         avl_workspace: str | None = None,
     ):
+        if self.propulsion is None:
+            raise ValueError(f"{self.name} has no propulsion system, cannot calculate power")
         drag_df = self.calculate_drag(atm, u, load_factor, case_name, avl_workspace)
         power = self.propulsion(atm, u, 0.5 * atm.rho * u**2 * self.S * drag_df["cd"])
         return dict(**drag_df, power=power)

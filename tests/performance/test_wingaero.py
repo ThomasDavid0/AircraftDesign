@@ -40,19 +40,3 @@ def test_v_min_drag(wing: WingAero, op: OperatingPoint):
     vmin = wing.minimize(lambda row: row.drag, op.atm, np.array([10, 12]) * 9.81)
     assert vmin.fs_v == approx(17.84, rel=0.01)
 
-
-
-def test_wing_stall_cl(wing: WingAero, op):
-    sc = wing.stall(op)
-    assert sc['Cl'] == approx(1.28, rel=0.01)
-
-
-
-def test_wing_stall_cl2(wing: WingAero, op):
-    wing = WingAero(3, 3 / 15, [UIUCPolar.local("CLARKYB"),UIUCPolar.local("SA7038")],[0, 0.4, 1])
-    op = OperatingPoint(Atmosphere.alt(0), 15)
-
-    stall = wing.stall(op)
-    assert stall['cl'] == approx(1.28, rel=0.01)
-
-

@@ -3,10 +3,6 @@ from importlib.resources import files
 from itertools import chain
 from typing import NamedTuple
 
-from geometry import Point
-
-from acdesign.old_aircraft import Panel, Plane, Rib
-
 kwfile = files("data") / "avl/kwords.txt"
 
 

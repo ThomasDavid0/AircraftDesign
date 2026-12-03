@@ -146,6 +146,19 @@ class WingPanel:
         return WingPanel(b, S, C, le, **kwargs)
 
     @staticmethod
+    def swept(b: float, Cr: float, Ct: float, le_sweep: float, **kwargs):
+        """Straight taper defined by root chord, tip chord and the streamwise
+        distance from the root leading edge to the tip leading edge (+ve aft)."""
+
+        def C(y: npt.ArrayLike) -> npt.ArrayLike:
+            return Cr + (Ct - Cr) * y
+
+        def le(y: npt.ArrayLike) -> npt.ArrayLike:
+            return le_sweep * y
+
+        return WingPanel(b, b * (Cr + Ct) / 2, C, le, **kwargs)
+
+    @staticmethod
     def trapz_crct(b: float, Cr: float, Ct: float, *args, **kwargs):
         S = b * (Cr + Ct) / 2
         return WingPanel.trapezoidal(b, S, Ct / Cr, *args, **kwargs)

@@ -1,4 +1,3 @@
-import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from itertools import chain
@@ -258,66 +257,52 @@ class Wing:
         return odata
 
     def avl_file(self, file: Path):
-        avldata = self.dump_avl()
-        shutil.rmtree(file, ignore_errors=True)
         avl_header = kwdict["HEADER"](
-            "ACDesWing", 0, 1, 0, 0, self.S, self.smc, self.b, self.smc / 4, 0, 0
+            # iYsym 0: symmetric panels are mirrored with YDUPLICATE instead
+            "ACDesWing", 0, 0, 0, 0, self.S, self.smc, self.b, self.smc / 4, 0, 0
         )[1:]
-        file.write_text("\n".join(avl_header + avldata))
+        Path(file).write_text("\n".join(avl_header + self.dump_avl()))
 
-    def run_avl(
-        self,
-        cls: npt.ArrayLike,
-    ):
-        self.avl_file(Path(AVL_WORKSPACE) / "geom.avl")
+    def run_avl(self, cls: npt.ArrayLike, workspace: Path | str | None = None):
+        """Run AVL on this wing alone at each CL.
+
+        Returns a dataframe of total forces (one row per CL) and a list of
+        spanwise c*cl splines, one per CL.
+        """
+        workspace = Path(workspace or AVL_WORKSPACE)
         cls = np.atleast_1d(cls)
         assert cls.ndim == 1
+        self.avl_file(workspace / "geom.avl")
         for i in range(len(cls)):
-            Path(f"avl/strip_forces_{i}.out").unlink(missing_ok=True)
-            Path(f"avl/total_forces_{i}.out").unlink(missing_ok=True)
+            (workspace / f"strip_forces_{i}.out").unlink(missing_ok=True)
+            (workspace / f"total_forces_{i}.out").unlink(missing_ok=True)
 
         run_avl(
             [
                 "load geom.avl",
                 "OPER",
-                *chain(
-                    *[
-                        [
-                            f"a c {cl}",
-                            "x",
-                            f"ft total_forces_{i}.out",
-                            f"fs strip_forces_{i}.out",
-                        ]
-                        for i, cl in enumerate(cls)
+                *chain.from_iterable(
+                    [
+                        f"a c {cl}",
+                        "x",
+                        f"ft total_forces_{i}.out",
+                        f"fs strip_forces_{i}.out",
                     ]
+                    for i, cl in enumerate(cls)
                 ),
                 "",
                 "QUIT",
-            ]
+            ],
+            workspace,
         )
 
         sloads = [
-            parse_strip_forces(Path(AVL_WORKSPACE) / f"strip_forces_{i}.out", self.b)
+            parse_strip_forces(workspace / f"strip_forces_{i}.out", self.b)
             for i in range(len(cls))
         ]
-
-        loads = (
-            pd.concat(
-                [
-                    pd.Series(
-                        parse_total_forces(
-                            Path(AVL_WORKSPACE) / f"total_forces_{i}.out"
-                        )
-                    )
-                    for i in range(len(cls))
-                ],
-                keys=cls,
-                axis=1,
-            )
-            .T.reset_index()
-            .rename(columns=dict(index="Cl"))
-        )
-
+        loads = pd.DataFrame(
+            [parse_total_forces(workspace / f"total_forces_{i}.out") for i in range(len(cls))]
+        ).assign(Cl=cls)
         return loads, sloads
 
     def performance_wing(self, ylocs: list[float], polars: list[UIUCPolar]):

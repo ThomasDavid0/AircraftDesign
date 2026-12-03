@@ -1,3 +1,5 @@
+import geometry as g
+
 from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import WingPanel
 import numpy as np
@@ -13,17 +15,15 @@ v = np.full(cls.shape, 20)
 section = UIUCPolar.local("E387A")
 
 wing = Wing(
+    "wing",
+    g.P0(),
     [
         WingPanel.trapezoidal(1.5, 1.5 * 0.4, 1, 0.25),
         WingPanel.elliptical_cr(3, 0.4, 0.25),
     ]
 )
 
-loads, sloads = wing.run_avl(
-    cls,
-    ylocs=np.linspace(0, 1, 50),
-    sections=[section] * 50
-)
+loads, sloads = wing.run_avl(cls)
 
 
 wingaero = wing.performance_wing(

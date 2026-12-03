@@ -4,7 +4,7 @@ from loguru import logger
 import numpy as np
 import pandas as pd
 
-from acdesign import AVL_WORKSPACE
+from acdesign.environment import AVL_WORKSPACE
 from acdesign.aircraft import Wings
 from acdesign.aircraft.aircraft import Aircraft
 from acdesign.aircraft.wing import Wing
@@ -123,6 +123,7 @@ aircraft = Aircraft(
             ],
         ),
     ],
+    bodies=[],
     ref_wing=0,
     reference_point=g.PX(0.5),
     mass=g.Mass.point(5.0),
@@ -177,7 +178,7 @@ def run_case(name: str):
 arspd = 20
 g_force = 1.0
 roll_angle = 0.0
-Cly = g_force * sum(aircraft.mass.m) / (0.5 * 1.225 * arspd**2 * aircraft.S)
+Cly = g_force * 9.81 * sum(aircraft.mass.m) / (0.5 * 1.225 * arspd**2 * aircraft.S)
 
 
 output = [
@@ -224,5 +225,5 @@ for case, (cly, roll_angle) in unflapped_cases.items():
     )
 
 
-pd.DataFrame(flapped_results).to_csv(Path("examples/f3a/f3a_avl_flapped_results.csv"))
-pd.DataFrame(unflapped_results).to_csv(Path("examples/f3a/f3a_avl_unflapped_results.csv"))
+pd.DataFrame(flapped_results).to_csv(Path(__file__).parent / "f3a_avl_flapped_results.csv")
+pd.DataFrame(unflapped_results).to_csv(Path(__file__).parent / "f3a_avl_unflapped_results.csv")

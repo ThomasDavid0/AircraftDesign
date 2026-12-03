@@ -26,13 +26,6 @@ class Wings:
     def avl_component(self, component_id: int, atm: Atmosphere, u: float):
         return list(chain(*[w.dump_avl(component_id, self.offset, atm, u) for w in self.wings]))
 
-    def dump_avl(self, component_id: int, translate: g.Point = None):
-        translate = translate or g.Point(0, 0, 0)
-        odata = [""]
-        for wing in self.wings:
-            odata += wing.dump_avl(self.offset + translate, component_id)
-        return odata
-
     def plot(self, npoints: int = 100, shift: g.Point = None, fig=None, mode="lines"):
         for wing in self.wings:
             fig = wing.plot(npoints, self.offset + (shift or g.P0()), fig, mode)

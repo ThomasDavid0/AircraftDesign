@@ -102,9 +102,12 @@ def parse_strip_force_df(file: Path) -> pd.DataFrame:
             current_surface = None
 
 
-def parse_strip_forces(file: Path, b: float) -> pd.DataFrame:
-    """Parse AVL strip forces output file into a spline.
-    TODO needs to handle each surface separately
+def parse_strip_forces(file: Path, b: float):
+    """Spline of c*cl against 2y/b for a single wing, from an AVL strip forces file.
+
+    Uses the strips on the right half only (the YDUPLICATE images are mirrors).
+    Only meaningful when the file describes one wing.
     """
     df = parse_strip_force_df(file)
+    df = df.loc[~df.surface.str.contains("(YDUP)", regex=False)].sort_values("Yle")
     return make_interp_spline(df.Yle * 2 / b, df.c_cl, k=3)
