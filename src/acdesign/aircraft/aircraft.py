@@ -133,6 +133,11 @@ class Aircraft:
         strips needs the surface_id, Chord, Area, cl and re columns from the strip
         forces file. Where a panel has more than one airfoil, results from their
         polars are blended linearly along the span.
+
+        Also adds re_in_range, cl_in_range and valid (False where any polar used
+        for the strip had its Re clipped, or its Cl outside the measured data),
+        re_below_range (Re clipped up to the lowest table of any polar used), and
+        clmax, the blended maximum measured Cl at the strip's Re.
         """
         surfaces = self.avl_surfaces()
         n_surfaces = strips.surface_id.max() + 1
@@ -151,6 +156,10 @@ class Aircraft:
             y = (np.cumsum(width) - width / 2) / width.sum()
             airfoils, weights = panel.airfoil_weights(y)
             coeffs = np.zeros((len(sdf), 3))
+            re_in_range = np.ones(len(sdf), dtype=bool)
+            re_below_range = np.zeros(len(sdf), dtype=bool)
+            cl_in_range = np.ones(len(sdf), dtype=bool)
+            clmax = np.zeros(len(sdf))
             for j, airfoil in enumerate(airfoils):
                 if not weights[:, j].any():
                     continue
@@ -158,12 +167,21 @@ class Aircraft:
                     raise ValueError(
                         f"Airfoil {airfoil.name} on {name} has no polar, cannot calculate profile drag"
                     )
-                polar = airfoil.polar.apply(
-                    sdf.re.to_numpy(), sdf.cl.to_numpy(), "cl", "oto"
-                ).loc[:, ["alpha", "Cm", "Cd"]]
-                coeffs += weights[:, [j]] * polar.to_numpy()
+                polar = airfoil.polar.apply(sdf.re.to_numpy(), sdf.cl.to_numpy(), "cl", "oto")
+                coeffs += weights[:, [j]] * polar.loc[:, ["alpha", "Cm", "Cd"]].to_numpy()
+                used = weights[:, j] > 0
+                re_in_range &= ~used | polar.re_in_range.to_numpy()
+                re_below_range |= used & polar.re_below_range.to_numpy()
+                cl_in_range &= ~used | polar.in_data_range.to_numpy()
+                clmax += weights[:, j] * airfoil.polar.clmax(sdf.re.to_numpy())
             results.append(
-                pd.DataFrame(coeffs, columns=["alpha_2d", "Cm", "Cd"], index=sdf.index)
+                pd.DataFrame(coeffs, columns=["alpha_2d", "Cm", "Cd"], index=sdf.index).assign(
+                    re_in_range=re_in_range,
+                    re_below_range=re_below_range,
+                    cl_in_range=cl_in_range,
+                    valid=re_in_range & cl_in_range,
+                    clmax=clmax,
+                )
             )
         return strips.join(pd.concat(results))
 
@@ -177,6 +195,11 @@ class Aircraft:
     ):
         """
         Calculate the drag of the aircraft at a given airspeed and load factor.
+
+        valid is False if any strip's profile drag came from outside the polar
+        data (re_in_range and cl_in_range say which; re_below_range is True if
+        any strip's Re is below its polars' tables, rather than above). max_cl_clmax
+        is the largest strip cl / clmax(Re), the stall margin.
         """
         case_name = case_name or f"u_{u:05.2f}".replace(".", "p")
         avl_workspace = get_avl_workspace(avl_workspace)
@@ -233,6 +256,15 @@ class Aircraft:
 
         df = self.section_coefficients(sfdf)
         df = df.assign(Cdtot=df.cd + df.Cd)
+        valid = bool(df.valid.all())
+        max_cl_clmax = float((df.cl / df.clmax).max())
+        if not valid:
+            outside = df.loc[~df.valid]
+            logger.warning(
+                f"{case_name}: {len(outside)} of {len(df)} strips are outside the polar data "
+                f"(Re {outside.re.min():.3g}-{outside.re.max():.3g}, "
+                f"cl {outside.cl.min():.2f}-{outside.cl.max():.2f}); max cl/clmax {max_cl_clmax:.2f}"
+            )
 
         logger.info("Calculating fuselage drag")
 
@@ -257,6 +289,11 @@ class Aircraft:
             body_cd=body_cd,
             misc_cd=self.cd0_offset,
             converged=converged,
+            valid=valid,
+            re_in_range=bool(df.re_in_range.all()),
+            re_below_range=bool(df.re_below_range.any()),
+            cl_in_range=bool(df.cl_in_range.all()),
+            max_cl_clmax=max_cl_clmax,
         )
 
     def calculate_design_point(

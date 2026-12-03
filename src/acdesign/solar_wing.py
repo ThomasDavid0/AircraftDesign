@@ -328,9 +328,14 @@ def assess_solar_performance(
 ):
     """Print mission numbers from an airspeed sweep and return them in a dict.
 
-    altitude must match the atmosphere the sweep used. Durations are only given
-    for airspeeds inside the sweep. Solar-assisted endurance is inf when solar
-    power covers the power needed (energy-neutral).
+    altitude must match the atmosphere the sweep used. Sweep points whose strip
+    cl is outside the polar data, or whose Re is below it, are dropped (see
+    Aircraft.calculate_drag); the dropped speeds are printed and returned.
+    Points that are only above the polar Re range are kept and listed: there
+    the highest-Re table is used, and as cd falls with Re that overestimates
+    profile drag a little. Durations are only given for airspeeds inside the
+    kept part of the sweep. Solar-assisted endurance is inf when solar power
+    covers the power needed (energy-neutral).
 
     The climb gains climb_height (m) in climb_time (s) with no sun, at
     climb_speed (m/s; the minimum-power speed of the sweep if None). Its power
@@ -354,6 +359,38 @@ def assess_solar_performance(
 
     if results is None:
         print("No results provided, skipping solar performance assessment.")
+        return summary
+
+    if "valid" in results:
+        valid = results.valid.astype(bool)
+        if {"cl_in_range", "re_below_range"} <= set(results.columns):
+            ok = results.cl_in_range.astype(bool) & ~results.re_below_range.astype(bool)
+        else:
+            ok = valid
+        dropped = results.loc[~ok]
+        summary["dropped_speeds"] = dropped.u.tolist()
+        for _, row in dropped.iterrows():
+            reasons = []
+            if "re_below_range" in row and row.re_below_range:
+                reasons.append("Re below polar data")
+            if "cl_in_range" in row and not row.cl_in_range:
+                reasons.append("cl outside polar data")
+            margin = f" (max cl/clmax {row.max_cl_clmax:.2f})" if "max_cl_clmax" in row else ""
+            print(f"Dropped {row.u:.1f} m/s: {', '.join(reasons) or 'invalid'}{margin}")
+        high_re = results.loc[ok & ~valid].u.tolist()
+        summary["high_re_speeds"] = high_re
+        if high_re:
+            print(
+                "Re above polar data (highest-Re polar used, profile drag slightly high) at "
+                + ", ".join(f"{u:.0f}" for u in high_re)
+                + " m/s"
+            )
+        results = results.loc[ok]
+    else:
+        summary["dropped_speeds"] = None
+        print("Results have no validity flags (rerun the sweep): using every point")
+    if len(results) < 4:
+        print(f"Only {len(results)} valid sweep points, need 4 to fit power: stopping")
         return summary
 
     u_lo, u_hi = results.u.min(), results.u.max()

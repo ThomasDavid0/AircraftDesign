@@ -136,3 +136,27 @@ def test_dump_avl_writes_airfoil_files_to_workspace(aircraft, tmp_path, monkeypa
     afiles = {l for l in lines if l.endswith(".dat")}
     assert afiles == {p.name for p in (tmp_path / "ws").glob("*.dat")} == {"SG6041.dat", "SD8020.dat"}
     assert not (tmp_path / "default").exists()
+
+
+def test_section_coefficients_flag_strips_outside_polar_data(aircraft):
+    surfaces = ["wing_panel_0", "wing_panel_0 (YDUP)", "tail_panel_0", "tail_panel_0 (YDUP)"]
+
+    def flags(cl, re):
+        strips = pd.concat([_strips(i, n, cl=cl, re=re) for i, n in enumerate(surfaces)], ignore_index=True)
+        return aircraft.section_coefficients(strips)
+
+    ok = flags(0.5, 2e5)
+    assert ok.valid.all() and ok.re_in_range.all() and ok.cl_in_range.all()
+    assert (ok.clmax > 0.8).all()
+
+    stalled = flags(1.3, 2e5)  # above both airfoils' data
+    assert not stalled.cl_in_range.any() and stalled.re_in_range.all()
+    assert not stalled.valid.any()
+    assert (stalled.cl / stalled.clmax).max() > 1.0
+
+    fast = flags(0.5, 1e6)  # above both airfoils' Re range
+    assert not fast.re_in_range.any() and fast.cl_in_range.all()
+    assert not fast.re_below_range.any()
+
+    slow = flags(0.5, 2e4)  # below both
+    assert not slow.re_in_range.any() and slow.re_below_range.all()

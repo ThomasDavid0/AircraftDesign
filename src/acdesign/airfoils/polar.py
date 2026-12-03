@@ -133,6 +133,9 @@ class UIUCPolar:
         if not polys:
             raise ValueError(f"No Re table has more than {degree} points to fit")
         res = np.array(sorted(polys))
+        # measured range of the input at each fitted Re
+        input_min = np.array([gb.get_group(re)[source_col].min() for re in res])
+        input_max = np.array([gb.get_group(re)[source_col].max() for re in res])
 
         def grid_mapping(
             re, input, coords: dict[str, npt.ArrayLike] | None = None
@@ -179,8 +182,28 @@ class UIUCPolar:
 
             return results.reshape(re.shape)
 
-        Mappings = namedtuple("Mappings", ["grid", "oto"])
-        return Mappings(grid=grid_mapping, oto=one_to_one_mapping)
+        def in_range(
+            re: npt.ArrayLike, input: npt.ArrayLike
+        ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
+            """Where the mappings above are interpolating measured data, as
+            (re_below, re_above, input_in_range) boolean arrays.
+
+            re_below and re_above are True where re is outside the fitted Re
+            tables (the mappings clip it). input_in_range is False where input is
+            outside the measured range of any Re table the result is interpolated
+            from (the polynomial extrapolates), using the clipped re."""
+            re = np.atleast_1d(re).astype(float)
+            input = np.atleast_1d(input)
+            _re = np.clip(re, res[0], res[-1])
+            # the Re tables either side of each re (the same one on an exact match)
+            i_hi = np.searchsorted(res, _re, side="left")
+            i_lo = np.where(res[i_hi] == _re, i_hi, i_hi - 1)
+            lo = np.maximum(input_min[i_lo], input_min[i_hi])
+            hi = np.minimum(input_max[i_lo], input_max[i_hi])
+            return re < res[0], re > res[-1], (input >= lo) & (input <= hi)
+
+        Mappings = namedtuple("Mappings", ["grid", "oto", "in_range"])
+        return Mappings(grid=grid_mapping, oto=one_to_one_mapping, in_range=in_range)
 
     @property
     def minre(self):
@@ -189,6 +212,11 @@ class UIUCPolar:
     @property
     def maxre(self):
         return self.lift.re.max()
+
+    def clmax(self, re: npt.ArrayLike) -> npt.NDArray:
+        """Maximum measured Cl, interpolated linearly in Re (clipped to the data)."""
+        peak = self.lift.groupby("re").Cl.max()
+        return np.interp(np.atleast_1d(re), peak.index.to_numpy(), peak.to_numpy())
 
     def apply(
         self,
@@ -214,6 +242,23 @@ class UIUCPolar:
             re, cl_or_alpha if mode == "cl" else alpha_or_cl
         )#.to_numpy()
         if mapping == "oto":
+            # Flag points where a fit was used outside its data: re clipped to
+            # the tables (re_below_range says which side), or Cl (alpha) outside
+            # the measured range at that re.
+            if mode == "cl":
+                checks = [
+                    m.in_range(re, cl_or_alpha)
+                    for m in (self.cl_to_alpha, self.cl_to_cm, self.cl_to_cd)
+                ]
+            else:
+                checks = [
+                    self.alpha_to_cl.in_range(re, cl_or_alpha),
+                    self.alpha_to_cm.in_range(re, cl_or_alpha),
+                    self.cl_to_cd.in_range(re, alpha_or_cl),
+                ]
+            re_below_range = np.logical_or.reduce([c[0] for c in checks])
+            re_in_range = ~re_below_range & ~np.logical_or.reduce([c[1] for c in checks])
+            in_data_range = np.logical_and.reduce([c[2] for c in checks])
             return pd.DataFrame(
                 {
                     "re": re,
@@ -221,6 +266,10 @@ class UIUCPolar:
                     "alpha": alpha_or_cl if mode == "cl" else cl_or_alpha,
                     "Cm": cm,
                     "Cd": cd,
+                    "re_in_range": re_in_range,
+                    "re_below_range": re_below_range,
+                    "in_data_range": in_data_range,
+                    "valid": re_in_range & in_data_range,
                 }
             )
         else:

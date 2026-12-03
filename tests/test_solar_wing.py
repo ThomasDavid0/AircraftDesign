@@ -71,3 +71,50 @@ def test_climb_energy_goes_through_propulsion(aircraft):
 def test_climb_speed_can_be_chosen(aircraft):
     summary = assess_solar_performance(sweep(600.0), aircraft, npanels=80, climb_speed=15.0)
     assert summary["climb_speed"] == 15.0
+
+
+def test_invalid_sweep_points_are_dropped(aircraft, capsys):
+    results = sweep(600.0)
+    flagged = results.assign(
+        valid=results.u >= 12,
+        re_in_range=True,
+        cl_in_range=results.u >= 12,
+        max_cl_clmax=np.where(results.u >= 12, 0.8, 1.2),
+    )
+    # stalled points report nonsense power that must not reach the fit
+    flagged.loc[~flagged.valid, "power"] = 5.0
+    summary = assess_solar_performance(flagged, aircraft, npanels=80)
+    out = capsys.readouterr().out
+
+    assert summary["dropped_speeds"] == [10.0, 11.0]
+    assert "Dropped 10.0 m/s: cl outside polar data (max cl/clmax 1.20)" in out
+    assert summary["climb_speed"] == 12.0  # minimum power among the valid points
+    # the fit through the valid points still gives 600 W at 30 m/s
+    energy_wmin = summary["cruise_capacity"] * CELL_VOLTAGE * 6 * 60
+    assert energy_wmin / summary["endurance_no_sun"][30] == approx(600.0, rel=1e-6)
+
+
+def test_speed_outside_valid_points_has_no_endurance(aircraft):
+    results = sweep(600.0)
+    results = results.assign(valid=results.u <= 25)
+    summary = assess_solar_performance(results, aircraft, npanels=80)
+    assert 30 not in summary["endurance_no_sun"]
+    assert 20 in summary["endurance_no_sun"]
+
+
+def test_points_only_above_the_re_range_are_kept(aircraft, capsys):
+    results = sweep(600.0)
+    high = results.u >= 25
+    results = results.assign(
+        valid=~high & (results.u > 10),
+        re_in_range=~high & (results.u > 10),
+        re_below_range=results.u == 10,
+        cl_in_range=True,
+    )
+    summary = assess_solar_performance(results, aircraft, npanels=80)
+    out = capsys.readouterr().out
+    assert summary["dropped_speeds"] == [10.0]
+    assert "Dropped 10.0 m/s: Re below polar data" in out
+    assert summary["high_re_speeds"] == [25.0, 26.0, 27.0, 28.0, 29.0, 30.0]
+    assert "Re above polar data" in out
+    assert 30 in summary["endurance_no_sun"]

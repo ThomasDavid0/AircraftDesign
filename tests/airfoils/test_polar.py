@@ -150,3 +150,31 @@ def test_apply_alpha_mode(s1223):
     res = s1223.apply(np.array([2e5]), np.array([4.0]), "alpha", "oto")
     assert res.alpha.item() == 4.0
     assert 0 < res.Cl.item() < 2.5
+
+
+def test_oto_flags_points_outside_the_data():
+    sg6041 = UIUCPolar.local("SG6041")  # Re 1e5-5e5, Cl up to 1.14 at Re 1e5
+    res = sg6041.apply(
+        np.array([2e5, 2e5, 1e6, 5e4, 1.25e5]),
+        np.array([0.5, 1.3, 0.5, 0.5, 1.15]),
+        "cl",
+        "oto",
+    )
+    assert res.re_in_range.tolist() == [True, True, False, False, True]
+    assert res.re_below_range.tolist() == [False, False, False, True, False]
+    # at 1.25e5 the result blends the 1e5 table, whose data stops at Cl 1.14
+    assert res.in_data_range.tolist() == [True, False, True, True, False]
+    assert res.valid.tolist() == [True, False, False, False, False]
+
+
+def test_oto_flags_in_alpha_mode():
+    sg6041 = UIUCPolar.local("SG6041")
+    res = sg6041.apply(np.array([2e5, 2e5]), np.array([2.0, 20.0]), "alpha", "oto")
+    assert res.valid.tolist() == [True, False]
+
+
+def test_clmax_interpolates_peak_cl():
+    sg6041 = UIUCPolar.local("SG6041")
+    peaks = sg6041.lift.groupby("re").Cl.max()
+    np.testing.assert_allclose(sg6041.clmax(peaks.index), peaks.to_numpy())
+    assert sg6041.clmax(1e4)[0] == peaks.iloc[0]  # clipped, not extrapolated
