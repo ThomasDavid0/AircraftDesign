@@ -13,9 +13,9 @@ import numpy.typing as npt
 import pandas as pd
 import xarray as xr
 from bs4 import BeautifulSoup
-from makefun import partial
+from functools import partial
 
-all_resources = files("data")
+all_resources = files("acdesign.data")
 
 
 def getresource(name: str):
@@ -56,24 +56,29 @@ class LFTDRGParser:
 
         df = pd.DataFrame(rows, columns=headings).astype("float").assign(re=re)
 
-        cl_direction = np.sign(np.gradient(df.Cl)) if len(df) > 1 else np.ones(1)
+        return df.assign(pre_stall=LFTDRGParser.pre_stall(df.Cl.to_numpy()))
 
-        pre_stall = np.where(
-            np.arange(len(df)) <= (cl_direction < 0).argmax(), True, False
-        )
-
-        return df.assign(pre_stall=pre_stall.astype(bool))
+    @staticmethod
+    def pre_stall(cl: npt.NDArray) -> npt.NDArray:
+        """Mask of the attached-flow part of one table, ordered by increasing alpha:
+        from the lowest Cl before the peak (the end of any negative stall) to the
+        first point where Cl falls after it (included). All points after the start
+        if Cl never falls."""
+        if len(cl) < 2:
+            return np.ones(len(cl), dtype=bool)
+        i_start = int(np.argmin(cl[: int(np.argmax(cl)) + 1]))
+        falling = np.flatnonzero(np.gradient(cl) < 0)
+        falling = falling[falling > i_start]
+        i_stall = int(falling[0]) if len(falling) else len(cl) - 1
+        idx = np.arange(len(cl))
+        return (idx >= i_start) & (idx <= i_stall)
 
 
 class UIUCPolar:
     def __init__(self, name: str, lift: pd.DataFrame, drag: pd.DataFrame):
         self.name = name
-        self.lift = lift.assign(re=(20000 * (lift.re / 20000).round())).reset_index(
-            drop=True
-        )
-        self.drag = drag.assign(re=(20000 * (drag.re / 20000).round())).reset_index(
-            drop=True
-        )
+        self.lift = UIUCPolar.merge_repeat_runs(lift).reset_index(drop=True)
+        self.drag = UIUCPolar.merge_repeat_runs(drag).reset_index(drop=True)
 
         self.res = self.drag.re.unique()
 
@@ -84,6 +89,21 @@ class UIUCPolar:
         self.cl_to_cm = UIUCPolar.create_mapping(self.pslift, "Cl", "Cm", 4)
         self.alpha_to_cm = UIUCPolar.create_mapping(self.pslift, "alpha", "Cm", 4)
         self.cl_to_alpha = UIUCPolar.create_mapping(self.pslift, "Cl", "alpha", 4)
+
+    @staticmethod
+    def merge_repeat_runs(df: pd.DataFrame, rtol: float = 0.05) -> pd.DataFrame:
+        """Give tables whose Re are within rtol of each other (repeat runs at one
+        nominal Re) their mean Re, so they are fitted together. Tables at different
+        Re keep their own value."""
+        res = np.sort(df.re.unique())
+        groups = [[res[0]]]
+        for re in res[1:]:
+            if re <= groups[-1][0] * (1 + rtol):
+                groups[-1].append(re)
+            else:
+                groups.append([re])
+        nominal = {re: float(np.mean(g)) for g in groups for re in g}
+        return df.assign(re=df.re.map(nominal))
 
     def alpha_zero_lift(self, re: npt.ArrayLike):
         res = self.apply(re, np.zeros_like(re), mode="cl", mapping="oto")
@@ -105,13 +125,16 @@ class UIUCPolar:
     @staticmethod
     def create_mapping(df: pd.DataFrame, source_col: str, target_col: str, degree=4):
         gb = df.groupby("re")
-        res = np.array(list(gb.groups.keys()))
         polys = {
             re: partial(
                 np.polyval, np.polyfit(grp[source_col], grp[target_col], deg=degree)
             )
             for re, grp in gb
+            if len(grp) > degree
         }
+        if not polys:
+            raise ValueError(f"No Re table has more than {degree} points to fit")
+        res = np.array(sorted(polys))
 
         def grid_mapping(
             re, input, coords: dict[str, npt.ArrayLike] | None = None
@@ -180,13 +203,13 @@ class UIUCPolar:
         alpha_or_cl = (
             getattr(self.cl_to_alpha, mapping)(re, cl_or_alpha)
             if mode == "cl"
-            else self.alpha_to_cl(re, cl_or_alpha)
+            else getattr(self.alpha_to_cl, mapping)(re, cl_or_alpha)
         )#.to_numpy()
 
         cm = (
             getattr(self.cl_to_cm, mapping)(re, cl_or_alpha)
             if mode == "cl"
-            else self.alpha_to_cm(re, cl_or_alpha)
+            else getattr(self.alpha_to_cm, mapping)(re, cl_or_alpha)
         )#.to_numpy()
 
         cd = getattr(self.cl_to_cd, mapping)(
@@ -274,11 +297,15 @@ class UIUCPolar:
 
     @staticmethod
     def local(airfoil_name: str):
-        return UIUCPolar(
-            airfoil_name,
-            LFTDRGParser(getresource(f"uiuc/{airfoil_name}.LFT").open()).read_all(),
-            LFTDRGParser(getresource(f"uiuc/{airfoil_name}.DRG").open()).read_all(),
-        )
+        with (
+            getresource(f"uiuc/{airfoil_name}.LFT").open() as lft,
+            getresource(f"uiuc/{airfoil_name}.DRG").open() as drg,
+        ):
+            return UIUCPolar(
+                airfoil_name,
+                LFTDRGParser(lft).read_all(),
+                LFTDRGParser(drg).read_all(),
+            )
 
     #        return UIUCPolars.from_files(*[f"acdesign/data/uiuc/{airfoil_name}.{ld}" for ld in ["LFT", "DRG"]])
 
@@ -327,17 +354,25 @@ def _list_uiucurl(vol):
     return list_url_files(f"https://m-selig.ae.illinois.edu/pd/pub/lsat/vol{vol}/", "DRG")
 
 def _list_dat_files():
-    return list_url_files("https://m-selig.ae.illinois.edu/ads/coord_seligFmt/", ".dat")
+    return list_url_files("https://m-selig.ae.illinois.edu/ads/coord_seligFmt/", "dat")
 
 
 def uiuc_airfoils():
     return list(chain(*[_list_uiucurl(i + 1) for i in range(4)]))
 
+def _local_uiuc_files(suffix: str) -> list[str]:
+    return sorted(
+        f.name[: -len(suffix)] for f in getresource("uiuc").iterdir() if f.name.endswith(suffix)
+    )
+
+
 def local_uiuc_airfoils():
-    return [f.stem for f in Path("src/data/uiuc").glob("*.LFT")]
+    """Airfoils with UIUC polar data in the package."""
+    return _local_uiuc_files(".LFT")
 
 def local_dat_airfoils():
-    return [f.stem for f in Path("src/data/uiuc").glob("*.dat")]
+    """Airfoils with coordinates in the package."""
+    return _local_uiuc_files(".dat")
 
 
 def available_sections():

@@ -80,7 +80,7 @@ def test_flat_airfoil():
 
 @pytest.fixture
 def ifoil():
-    return InterpolatedAirfoil(
+    return InterpolatedAirfoil.build(
         Airfoil.parse_selig("tests/data/rae101.dat"),
         Airfoil.parse_selig("tests/data/e168.dat"),
         0.5

@@ -4,7 +4,9 @@ from loguru import logger
 import numpy as np
 import pandas as pd
 
-from acdesign.environment import AVL_WORKSPACE
+from acdesign.environment import avl_workspace
+
+AVL_WORKSPACE = avl_workspace()
 from acdesign.aircraft import Wings
 from acdesign.aircraft.aircraft import Aircraft
 from acdesign.aircraft.wing import Wing
@@ -209,7 +211,14 @@ for i, roll_angle in enumerate(np.linspace(0, np.pi, 11)):
 output += [" "]
 output += ["QUIT"]
 logger.info("\n".join(output))
-run_avl(output)
+
+# AVL asks before overwriting an output file, which would desynchronise the
+# command stream, so remove old outputs first.
+for case in [*flapped_cases, *unflapped_cases]:
+    Path(AVL_WORKSPACE, f"total_forces_{case}.out").unlink(missing_ok=True)
+    Path(AVL_WORKSPACE, f"stability_derivatives{case}.out").unlink(missing_ok=True)
+
+run_avl(output, timeout=3600)  # ~30 s per case for this geometry
 
 flapped_results = dict()
 for case, (cly, roll_angle) in flapped_cases.items():

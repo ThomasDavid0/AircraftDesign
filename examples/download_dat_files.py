@@ -1,11 +1,9 @@
+"""Check that every airfoil with both coordinates and polars in the package parses."""
 from acdesign.airfoils.airfoil import Airfoil
 from acdesign.airfoils.polar import available_sections
-from pathlib import Path
-sections = available_sections()
 
-for section in sections:
+for section in sorted(available_sections()):
     try:
-        airfoil = Airfoil.parse_selig(Path(f"src/data/uiuc/{section}.dat"))
+        Airfoil.local(section)
     except Exception as e:
         print(f"could not parse {section}: {e}")
-

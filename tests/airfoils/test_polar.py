@@ -118,3 +118,25 @@ def test_load_geometry(s1223: UIUCPolar):
     af = s1223.airfoil()
     assert af.name == "s1223"
     assert isinstance(af.points, g.Point)
+
+def test_pre_stall_skips_negative_stall_and_handles_no_stall():
+    from acdesign.airfoils.polar import LFTDRGParser
+    # negative stall at the start, then linear, then stall
+    cl = np.array([-0.2, -0.4, -0.3, 0.0, 0.3, 0.6, 0.9, 1.1, 1.0, 0.8])
+    np.testing.assert_array_equal(
+        LFTDRGParser.pre_stall(cl), [False, True, True, True, True, True, True, True, True, False]
+    )
+    # Cl never falls: everything is attached
+    assert LFTDRGParser.pre_stall(np.linspace(-0.5, 1.0, 8)).all()
+
+
+def test_merge_repeat_runs_keeps_distinct_re():
+    df = pd.DataFrame(dict(re=[30500, 39100, 99500, 100500, 200000]))
+    merged = UIUCPolar.merge_repeat_runs(df).re.tolist()
+    assert merged == [30500, 39100, 100000, 100000, 200000]
+
+
+def test_apply_alpha_mode(s1223):
+    res = s1223.apply(np.array([2e5]), np.array([4.0]), "alpha", "oto")
+    assert res.alpha.item() == 4.0
+    assert 0 < res.Cl.item() < 2.5

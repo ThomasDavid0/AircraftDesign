@@ -15,7 +15,7 @@ from acdesign.atmosphere import Atmosphere
 from acdesign.avl.avl_runner import run_avl
 from acdesign.avl.keywords import kwdict
 from acdesign.avl.parse_avl_output import parse_strip_forces, parse_total_forces
-from acdesign.environment import AVL_WORKSPACE
+from acdesign.environment import avl_workspace
 from acdesign.performance.aero import WingAero
 from acdesign.types import FloatArrayT
 
@@ -82,7 +82,8 @@ class Wing:
         return len(self.panels)
 
     def set_control(self, control: ControlSurface):
-        """Adds a control to each surface, corrects the C for each panel"""
+        """Adds a control to each panel, corrects the C for each panel.
+        Panels with zero tip chord (e.g. elliptical tips) are kept without a control."""
         return replace(
             self,
             panels=[
@@ -95,8 +96,9 @@ class Wing:
                         control.sdup,
                     ),
                 )
-                for p in self.panels
                 if p.C(1) > 0
+                else p
+                for p in self.panels
             ],
         )
 
@@ -143,9 +145,11 @@ class Wing:
                 panel_id[_y >= y] = panel_id[_y >= y] + 1
             else:
                 panel_id[_y > y] = panel_id[_y > y] + 1
+        # the tip (and rounding just past it) belongs to the last panel
+        panel_id = np.minimum(panel_id, len(self.panels) - 1)
 
         panel_y = np.zeros_like(_y, dtype=float)
-        for i, panel in enumerate(self.panels):
+        for i in range(len(self.panels)):
             mask = panel_id == i
             # Convert wing-level y to panel-level y
             y_start = self.ys[i - 1] if i > 0 else 0.0
@@ -269,7 +273,7 @@ class Wing:
         Returns a dataframe of total forces (one row per CL) and a list of
         spanwise c*cl splines, one per CL.
         """
-        workspace = Path(workspace or AVL_WORKSPACE)
+        workspace = avl_workspace(workspace)
         cls = np.atleast_1d(cls)
         assert cls.ndim == 1
         self.avl_file(workspace / "geom.avl")

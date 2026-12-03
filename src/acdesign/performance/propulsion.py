@@ -13,20 +13,22 @@ from .propeller import ConstantPropeller, LookupPropeller, Propeller, EmpiricalP
 
 @dataclass
 class Battery:
-    capacity: float
-    v0: float
-    n: float
+    capacity: float  # A s
+    v0: float  # V
+    n: float  # Peukert exponent
+    usable: float = 0.85  # fraction of capacity used in endurance
 
     @staticmethod
     def lipo(cells, Ah):
         return Battery(Ah * 60 * 60, cells*4.0, 1.3)
 
     def endurance(self, preq):
-        return ((self.v0 * self.capacity * 0.85 / preq ) ** self.n ) * 3600 ** (1 - self.n)
+        """Seconds at a constant power draw preq (W), using the usable capacity."""
+        return ((self.v0 * self.capacity * self.usable / preq ) ** self.n ) * 3600 ** (1 - self.n)
 
     @property
     def Ah(self):
-        return self.capacity / (60*60*0.85)
+        return self.capacity / (60 * 60)
 
     @property
     def lipo_cells(self):

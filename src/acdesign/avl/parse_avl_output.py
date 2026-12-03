@@ -62,7 +62,10 @@ def parse_stability_derivatives(file: Path) -> NamedTuple:
 
 
 def parse_strip_force_df(file: Path) -> pd.DataFrame:
-    """read a strip forces output, return a dataframe"""
+    """Read an AVL strip forces file into one dataframe.
+
+    surface_id numbers the surfaces in file order (names need not be unique).
+    """
     dfs = []
     current_surface = None
 
@@ -96,7 +99,7 @@ def parse_strip_force_df(file: Path) -> pd.DataFrame:
             
             dfs.append(
                 pd.DataFrame(rows, columns=columns).assign(
-                    surface=current_surface, wing=wing, panel=panel, **kwargs
+                    surface_id=len(dfs), surface=current_surface, wing=wing, panel=panel, **kwargs
                 )
             )
             current_surface = None

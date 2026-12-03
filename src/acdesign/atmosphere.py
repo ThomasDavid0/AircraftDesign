@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 class Atmosphere:
-    atm = pd.read_csv(files('data') / 'atmosphere.csv').astype(float).set_index("h")
+    atm = pd.read_csv(files('acdesign.data') / 'atmosphere.csv').astype(float).set_index("h")
     R = 287.058
     GAMMA = 1.4
     mu = 0.0000182

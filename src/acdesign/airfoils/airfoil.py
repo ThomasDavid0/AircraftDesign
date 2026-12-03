@@ -1,7 +1,7 @@
-import shutil
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 
 import geometry as g
@@ -9,7 +9,7 @@ import numpy as np
 from geometry import PY, Point
 from scipy.interpolate import interp1d
 
-from .polar import UIUCPolar, uiuc_airfoils
+from .polar import UIUCPolar, getresource, local_uiuc_airfoils
 
 
 @dataclass
@@ -68,7 +68,7 @@ class Airfoil:
 
     @staticmethod
     def from_polar(polar: UIUCPolar):
-        return Airfoil.parse_selig(Path(f"src/data/uiuc/{polar.name}.dat"), polar=polar)
+        return Airfoil.local(polar.name, polar)
 
     @staticmethod
     def parse_selig(
@@ -77,8 +77,11 @@ class Airfoil:
         polar: UIUCPolar | None = None,
     ):
 
-        with open(file) as f:
-            lines = [l.strip() for l in f]
+        if hasattr(file, "read"):
+            lines = [l.strip() for l in file]
+        else:
+            with open(file) as f:
+                lines = [l.strip() for l in f]
         name = lines[0]
         lines = lines[1:]
 
@@ -103,35 +106,45 @@ class Airfoil:
         )
 
     @staticmethod
-    def local(name: str):
-        return Airfoil.parse_selig(
-            Path(f"src/data/uiuc/{name}.dat"), polar=UIUCPolar.local(name)
-        )
+    def local(name: str, polar: UIUCPolar | None = None):
+        """Coordinates and UIUC polar for an airfoil in the package data.
+        Named after the file: the .dat header can contain spaces, which AVL can't read."""
+        with getresource(f"uiuc/{name}.dat").open() as f:
+            return Airfoil.parse_selig(
+                f, name_override=name, polar=polar or UIUCPolar.local(name)
+            )
 
     @staticmethod
-    def download(airfoilname: str, outfolder: Path | None = None):
-        # https://m-selig.ae.illinois.edu/ads/coord_updates/la5055.dat
+    def download(airfoilname: str, outfolder: Path | str | None = None, timeout: float = 30):
+        """Download coordinates from the UIUC database (Selig format).
+
+        Attaches the local UIUC polar if there is one with the same name.
+        If outfolder is given, the .dat file is also saved there (not overwritten).
+
+        Raises:
+            FileNotFoundError: the airfoil is not in the database or can't be fetched.
+        """
         name = airfoilname.lower()
-        name = name[-3] if name.endswith("-il") else name
+        name = name[:-3] if name.endswith("-il") else name
+        url = f"https://m-selig.ae.illinois.edu/ads/coord_seligFmt/{name}.dat"
         try:
-            _file = urllib.request.urlretrieve(
-                f"https://m-selig.ae.illinois.edu/ads/coord_seligFmt/{name}.dat"
-            )
-        except urllib.error.URLError:
-            print("cannot find airfoil ", airfoilname)
-            return None
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                text = response.read().decode(errors="replace")
+        except urllib.error.URLError as ex:
+            raise FileNotFoundError(f"Cannot download airfoil {airfoilname} from {url}") from ex
 
         if outfolder is not None:
-            if (Path(outfolder) / f"{airfoilname}.dat").exists():
-                print(f"cannot write {name} to {airfoilname}.dat, already exists")
-            else:
-                shutil.copy(_file[0], outfolder / f"{airfoilname}.dat")
+            target = Path(outfolder) / f"{airfoilname}.dat"
+            if not target.exists():
+                target.write_text(text)
+
+        polar_name = next(
+            (n for n in local_uiuc_airfoils() if n.lower() == name), None
+        )
         return Airfoil.parse_selig(
-            _file[0],
+            StringIO(text),
             name,
-            polar=UIUCPolar.local(airfoilname)
-            if airfoilname in uiuc_airfoils()
-            else None,
+            polar=UIUCPolar.local(polar_name) if polar_name else None,
         )
 
     def set_te_thickness(self, thick: float):
@@ -190,15 +203,17 @@ class InterpolatedAirfoil(Airfoil):
         points = g.Point.concatenate([top_surface, btm_surface])
 
         return InterpolatedAirfoil(
-            f"{inbd.name}_{prop:.2f}_{otbd.name}",
-            points,
-            inbd,
-            otbd,
-            prop,
+            name=f"{inbd.name}_{prop:.2f}_{otbd.name}",
+            points=points,
+            polar=None,  # blend the two polars where they are needed, see Aircraft
+            inbd=inbd,
+            otbd=otbd,
+            prop=prop,
         )
 
 
 def download_dat_files():
-    airfoils = uiuc_airfoils()
-    for lftfile in Path("src/data/uiuc").glob("*.LFT"):
-        Airfoil.download(lftfile.stem, Path("src/data/uiuc"))
+    """Fetch coordinates for every local UIUC polar that has no .dat file yet."""
+    folder = Path(str(getresource("uiuc")))
+    for name in local_uiuc_airfoils():
+        Airfoil.download(name, folder)

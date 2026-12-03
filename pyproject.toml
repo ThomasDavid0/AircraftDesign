@@ -6,10 +6,18 @@ readme = "readme.md"
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.13.5",
+    "loguru>=0.7",
+    "numpy>=2.0",
     "pandas>=2.3.2",
     "pfc-geometry>=0.2.20",
+    "plotly>=6.0",
+    "python-dotenv>=1.0",
     "scipy>=1.16.2",
+    "xarray>=2025.1",
 ]
+
+[project.optional-dependencies]
+examples = ["marimo>=0.20"]
 
 [build-system]
 requires = ["hatchling"]
@@ -19,6 +27,7 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     "pytest>=8.3.3",
+    "ruff>=0.6",
 ]
 
 [tool.ruff.lint.flake8-comprehensions]

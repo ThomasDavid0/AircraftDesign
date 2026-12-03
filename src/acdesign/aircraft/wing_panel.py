@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 import plotly.graph_objects as go
 
-from acdesign import AVL_WORKSPACE
+from acdesign.environment import avl_workspace
 from acdesign.airfoils.airfoil import Airfoil, InterpolatedAirfoil
 from acdesign.atmosphere import Atmosphere
 from acdesign.avl.keywords import kwdict
@@ -130,7 +130,7 @@ class WingPanel:
         return g.Point(self.le(y), self.Y(y), self.Z(y))
 
     def te_point(self, y: float | FloatArrayT) -> g.Point:
-        return g.Point(-self.le(y) - self.C(y), self.Y(y), self.Z(y))
+        return g.Point(self.le(y) + self.C(y), self.Y(y), self.Z(y))
 
     @staticmethod
     def trapezoidal(b: float, S: float, TR: float, zerosweep: float = 0.25, **kwargs):
@@ -167,11 +167,11 @@ class WingPanel:
     def elliptical(
         b: float,
         S: float,
-        ct: float = 0.0,
         tiploc: float = 0.25,
         **kwargs,
     ):
-        # TODO handle non zero ct
+        """Elliptical chord distribution with zero tip chord. tiploc is the
+        chordwise position (fraction of root chord) that stays unswept."""
         Cr = 4 * S / (np.pi * b)
 
         def C(y: npt.ArrayLike) -> npt.ArrayLike:
@@ -186,28 +186,37 @@ class WingPanel:
         return WingPanel(b, S, C, le, **kwargs)
 
     @staticmethod
-    def elliptical_cr(b: float, cr: float, ct: float = 0.0, *args, **kwargs):
-        # TODO handle non zero ct
+    def elliptical_cr(b: float, cr: float, tiploc: float = 0.25, **kwargs):
         S = np.pi * b * cr / 4
-        return WingPanel.elliptical(b, S, *args, **kwargs)
+        return WingPanel.elliptical(b, S, tiploc, **kwargs)
+
+    def airfoil_weights(self, y: npt.ArrayLike) -> tuple[list[Airfoil], npt.NDArray]:
+        """The panel's airfoils from root to tip, and linear interpolation weights
+        between them at each y, shape (len(y), number of airfoils).
+        Outside the defined stations the nearest airfoil is used."""
+        keys = np.array(sorted(self.airfoils))
+        airfoils = [self.airfoils[k] for k in keys]
+        y = np.clip(np.atleast_1d(y).astype(float), keys[0], keys[-1])
+        weights = np.zeros((len(y), len(keys)))
+        if len(keys) == 1:
+            weights[:, 0] = 1.0
+            return airfoils, weights
+        i0 = np.clip(np.searchsorted(keys, y, side="right") - 1, 0, len(keys) - 2)
+        t = (y - keys[i0]) / (keys[i0 + 1] - keys[i0])
+        rows = np.arange(len(y))
+        weights[rows, i0] = 1 - t
+        weights[rows, i0 + 1] = t
+        return airfoils, weights
 
     def get_airfoil(self, y: float) -> Airfoil | InterpolatedAirfoil:
-        for i, y1 in enumerate(self.airfoils.keys()):
-            if y1 >= y:
-                if y == y1:
-                    return self.airfoils[y1]
-                else:
-                    y0 = list(self.airfoils.keys())[i - 1]
-                    af0 = self.airfoils[y0]
-                    af1 = self.airfoils[y1]
-                    if af0.name == "flat" and af1.name == "flat":
-                        return af0
-                    return InterpolatedAirfoil.build(
-                        af0,
-                        af1,
-                        (y - y0) / (y1 - y0),
-                    )
-        return self.airfoils[y1]
+        airfoils, weights = self.airfoil_weights(y)
+        used = np.flatnonzero(weights[0] > 1e-12)
+        if len(used) == 1:
+            return airfoils[used[0]]
+        af0, af1 = airfoils[used[0]], airfoils[used[1]]
+        if af0.name == af1.name:
+            return af0
+        return InterpolatedAirfoil.build(af0, af1, weights[0, used[1]])
 
     def get_xhinge(self, y: float) -> float:
         """get the x/c location of the hinge at spanwise location y"""
@@ -267,7 +276,7 @@ class WingPanel:
             
 
             if airfoil.name != "flat":
-                airfoil.dump_selig(Path(AVL_WORKSPACE) / f"{airfoil.name}.dat")
+                airfoil.dump_selig(avl_workspace() / f"{airfoil.name}.dat")
                 odata += kwdict["AFILE"](None, None, f"{airfoil.name}.dat")
 
             if self.control is not None:
@@ -317,7 +326,7 @@ class WingPanel:
             )
 
         for i, (_y, af) in enumerate(self.airfoils.items()):
-            if af == "flat":
+            if af.name == "flat":
                 continue
             fig.add_trace(
                 go.Scatter(

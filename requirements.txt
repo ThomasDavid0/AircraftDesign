@@ -1,5 +1,0 @@
-numpy
-pandas
-scipy
-pfc-geometry
-beautifulsoup4

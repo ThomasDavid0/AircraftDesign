@@ -18,19 +18,12 @@ import numpy as np
 
 from acdesign.aircraft import Aircraft, Wing, WingPanel, Wings
 from acdesign.airfoils import Airfoil
-from acdesign.environment import AVL_WORKSPACE
+from acdesign.environment import avl_workspace
 
 
-def section(name: str) -> Airfoil:
-    airfoil = Airfoil.download(name)
-    if airfoil is None:
-        raise RuntimeError(f"Could not download airfoil {name}")
-    return airfoil
-
-
-rae101 = section("rae101")
-e168 = section("e168")
-stcyr172 = section("stcyr172")
+rae101 = Airfoil.download("rae101")
+e168 = Airfoil.download("e168")
+stcyr172 = Airfoil.download("stcyr172")
 
 # Wing: constant chord inside the fuselage, then a straight trailing edge taper.
 wing_root, wing_tip = 0.44765, 0.14838
@@ -90,7 +83,7 @@ cold_draft = Aircraft(
 
 
 if __name__ == "__main__":
-    out = Path(AVL_WORKSPACE, "cold_draft.avl")
+    out = avl_workspace() / "cold_draft.avl"
     out.write_text("\n".join(cold_draft.dump_avl()))
     print(f"Wrote {out}")
     print(f"S={cold_draft.S:.3f} m^2, b={cold_draft.b:.3f} m")

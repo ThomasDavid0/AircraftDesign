@@ -3,7 +3,7 @@ from importlib.resources import files
 from itertools import chain
 from typing import NamedTuple
 
-kwfile = files("data") / "avl/kwords.txt"
+kwfile = files("acdesign.data") / "avl/kwords.txt"
 
 
 class AVLParam:

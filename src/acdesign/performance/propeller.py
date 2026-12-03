@@ -8,11 +8,14 @@ from scipy.interpolate import LinearNDInterpolator
 
 
 def getresource(name: str):
-    return files("data") / name
+    return files("acdesign.data") / name
 
 
 class Propeller:
-    def calculate(thrust, airspeed, rho):
+    """Ideal propeller at 3000 rpm: shaft power equals thrust power."""
+
+    def calculate(self, thrust, airspeed, rho):
+        """Return (rpm, torque) for the thrust at this airspeed and density."""
         return 3000, thrust * airspeed / (2 * np.pi * 3000 / 60)
 
     def __call__(self, thrust, airspeed, rho):
@@ -124,7 +127,7 @@ class LookupPropeller(Propeller):
 
     @staticmethod
     def proprawdata(prop_name):
-        return pd.read_csv(files("acdesign") / f"data/propellers/{prop_name}.csv")
+        return pd.read_csv(getresource(f"propellers/{prop_name}.csv"))
 
     @staticmethod
     def load(diameter: float, prop_name: str):

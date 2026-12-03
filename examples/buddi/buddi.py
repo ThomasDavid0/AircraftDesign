@@ -1,12 +1,14 @@
 """BUDDI geometry, ported from the old_aircraft definition.
 
 Planform parameters are the original design values (originally in mm, here in m).
-Two simplifications compared with the old model:
+Three simplifications compared with the old model:
   - The original set the wing incidence to the CLARKYB alpha for Cl 0.58 at Re 150k
     (2.77 deg). WingPanel has no incidence setting, so the wing is at zero incidence;
     AVL trims to the required CL anyway, only the body angle changes.
   - The tail used the s9032 section, which has no local UIUC polar, so the tail
     and fin use E472, as the old buddi_performance.py model did.
+  - The old model trimmed with the whole tail; here the tail has a 30% chord
+    elevator for AVL to trim with.
 """
 
 from pathlib import Path
@@ -14,7 +16,7 @@ from pathlib import Path
 import geometry as g
 import numpy as np
 
-from acdesign.aircraft import Aircraft, Wing, WingPanel, Wings
+from acdesign.aircraft import Aircraft, ControlSurface, Wing, WingPanel, Wings
 from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
 from acdesign.performance.aero import FuseAero
@@ -50,7 +52,9 @@ tail_b = np.sqrt(0.2 * 4)
 tail_cr = 2 * (0.2 / tail_b) / 1.8
 tail_ct = 0.8 * tail_cr
 
-tail = Wing("tail", g.P0(), [WingPanel.swept(tail_b, tail_cr, tail_ct, 0.05, airfoils={0: e472})])
+tail = Wing(
+    "tail", g.P0(), [WingPanel.swept(tail_b, tail_cr, tail_ct, 0.05, airfoils={0: e472})]
+).set_control(ControlSurface("elevator", 0.3, 0.3))
 fin = Wing(
     "fin",
     g.P0(),
@@ -72,6 +76,7 @@ buddi = Aircraft(
     ref_wing=0,
     reference_point=g.PX(0.4),
     mass=g.Mass.point(16.0),
+    yaw_control=None,  # symmetric flight, no rudder modelled
     # Twin motors, ideal propeller with 32.5% motor efficiency, as in the old
     # performance model.
     propulsion=PropulsionSystem(

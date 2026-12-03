@@ -156,3 +156,33 @@ def test_panel_le_points(fullwing: Wing):
     assert fullwing.le(0) == 0
     assert fullwing.le(0.5) == approx(-0.1)
     assert fullwing.le(1.0) == 0
+
+def test_set_control_keeps_zero_tip_chord_panels():
+    wing = Wing(
+        "w", g.P0(), [WingPanel.trapz_crct(1.0, 0.3, 0.3), WingPanel.elliptical_cr(0.5, 0.3)]
+    ).set_control(ControlSurface("aileron", 0.2, 0.2))
+    assert len(wing.panels) == 2
+    assert wing.panels[0].control is not None
+    assert wing.panels[1].control is None
+
+
+def test_chord_at_tip_with_otbd():
+    wing = Wing("w", g.P0(), [WingPanel.trapz_crct(1.0, 0.3, 0.3), WingPanel.trapz_crct(1.0, 0.3, 0.1)])
+    assert wing.C(1.0, otbd=True) == approx(0.1)
+    assert wing.get_panel(1.0, otbd=True) == (1, approx(1.0))
+
+
+def test_te_point_is_aft_of_le():
+    panel = WingPanel.trapz_crct(1.0, 0.3, 0.2)
+    assert panel.te_point(1.0).x[0] == approx(panel.le(1.0) + 0.2)
+
+
+def test_get_airfoil_with_unsorted_and_offset_stations():
+    a = Airfoil.parse_selig("tests/data/rae101.dat")
+    b = Airfoil.parse_selig("tests/data/e168.dat")
+    panel = WingPanel.trapz_crct(1.0, 0.3, 0.3, airfoils={1.0: b, 0.5: a})
+    assert panel.get_airfoil(0.2) is a  # inboard of the first station
+    assert panel.get_airfoil(1.0) is b
+    mid = panel.get_airfoil(0.75)
+    assert isinstance(mid, InterpolatedAirfoil)
+    assert mid.prop == approx(0.5)

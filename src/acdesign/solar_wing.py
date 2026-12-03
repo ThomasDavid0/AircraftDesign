@@ -14,6 +14,8 @@ from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
 
 pw = 0.13  # solar cell width and length, m
+G = 9.81
+CELL_VOLTAGE = 4.0  # LiPo volts per cell used for battery energy
 
 
 @dataclass
@@ -32,7 +34,7 @@ class SolarWing:
             "S": self.wing.S,
             "SMC": self.wing.smc,
             "AR": self.wing.AR,
-            "TR": self.wing.C(1)[0] / self.wing.C(0)[0],
+            "TR": self.wing.C(1) / self.wing.C(0),
         }
 
     @staticmethod
@@ -122,7 +124,7 @@ class SolarWing:
             g.P0(),
             [
                 WingPanel.trapezoidal(b1, b1 * C, 1, airfoils={0: airfoil}),
-                WingPanel.elliptical_cr(b2, C, 0.25, airfoils={0: airfoil}),
+                WingPanel.elliptical_cr(b2, C, tiploc=0.25, airfoils={0: airfoil}),
             ],
         )
 
@@ -319,58 +321,61 @@ def assess_solar_performance(
     cell_power: float = 2.5,
     battery_capacity: float = 17.4,
     battery_cells: int = 6,
+    altitude: float = 6000,
 ):
-    
+    """Print mission numbers from an airspeed sweep.
+
+    altitude only labels the output: it must match the atmosphere the sweep used.
+    Durations are only given for airspeeds inside the sweep.
+    """
+    wing = aircraft.wing[0]
     print(
-        f"mass={aircraft.mass.m[0]:.1f} kg, b={aircraft.wing.b:.2f} m, S={aircraft.wing.S:.2f} m^2, SMC={aircraft.wing[0].smc:.2f} m^2, Cr={aircraft.wing[0].C(0):.2f} m, Ct={aircraft.wing[0].C(1):.2f} m, AR={aircraft.wing[0].AR:.2f}"
+        f"mass={aircraft.mass.m[0]:.1f} kg, b={aircraft.wing.b:.2f} m, S={aircraft.wing.S:.2f} m^2, "
+        f"SMC={wing.smc:.2f} m, Cr={wing.C(0):.2f} m, Ct={wing.C(1):.2f} m, AR={wing.AR:.2f}"
     )
-    
+
     print(f"Solar panels: {npanels}")
     max_cl = 0.7
     u_4000_cl06 = (
-        2 * aircraft.mass.m[0] * 9.81 / (Atmosphere.alt(4000).rho * aircraft.S * max_cl)
+        2 * aircraft.mass.m[0] * G / (Atmosphere.alt(4000).rho * aircraft.S * max_cl)
     ) ** 0.5
-    print(f"Landing airspeed & 4000m: {u_4000_cl06:.2f} m/s")
+    print(f"Landing airspeed @ 4000m: {u_4000_cl06:.2f} m/s")
 
     if results is None:
         print("No results provided, skipping solar performance assessment.")
         return
 
+    u_lo, u_hi = results.u.min(), results.u.max()
     spline = make_interp_spline(results.u, results.power)
-    
+    solar_power = npanels * cell_power
+
     def objective(u):
-        return npanels * cell_power - spline(u)
+        return solar_power - spline(u)
 
-
-    bracket = [12, 30]
-    result = root_scalar(objective, bracket=bracket, method="brentq")
-    if result.converged:
-        print(f"Max solar airspeed at 6000 m: {result.root:.2f} m/s")
+    bracket = [max(12, u_lo), u_hi]
+    if objective(bracket[0]) * objective(bracket[1]) < 0:
+        result = root_scalar(objective, bracket=bracket, method="brentq")
+        print(f"Max solar airspeed at {altitude:.0f} m: {result.root:.2f} m/s")
+    elif objective(bracket[0]) < 0:
+        print(f"Solar power ({solar_power:.0f} W) is below the power needed at {bracket[0]:.0f}-{bracket[1]:.0f} m/s")
+    else:
+        print(f"Solar power ({solar_power:.0f} W) exceeds the power needed up to {bracket[1]:.0f} m/s")
 
     # info on 2000m climb
-    climb_energy = (results.power.min()) * 60 * 15 + 9.81 * aircraft.mass.m[0] * 2000
-    climb_capacity = climb_energy / (
-        battery_cells * 4.0 * 3600
-    )  
+    climb_energy = (results.power.min()) * 60 * 15 + G * aircraft.mass.m[0] * 2000
+    climb_capacity = climb_energy / (battery_cells * CELL_VOLTAGE * 3600)
     print("15 minutes at min power speed + 2000m climb, no sun:")
     print(f"Capacity: {climb_capacity:.2f} Ah")
 
     cruise_capacity = battery_capacity * 0.7 - climb_capacity
     print(f"Cruise capacity remaining (to 30%): {cruise_capacity:.2f} Ah")
+    cruise_energy_wmin = cruise_capacity * CELL_VOLTAGE * battery_cells * 60
 
-    d_20ms = cruise_capacity * 4.0 * battery_cells * 60 / spline(20)
-    print(f"6000m, 20 m/s no sun duration: {d_20ms:.0f} m")
-
-    d_30ms = cruise_capacity * 4.0 * battery_cells * 60 / spline(30)
-    print(f"6000m, 30 m/s no sun duration: {d_30ms:.0f} m")
-
-    d_30ms_sun = (
-        cruise_capacity * 4.0 * battery_cells * 60 + npanels * cell_power * 60
-    ) / spline(30)
-    print(f"6000m, 30 m/s with sun duration: {d_30ms_sun:.0f} m")
-
-    max_cl = 0.7
-    u_4000_cl06 = (
-        2 * aircraft.mass.m[0] * 9.81 / (Atmosphere.alt(4000).rho * aircraft.S * max_cl)
-    ) ** 0.5
-    print(f"Landing airspeed & 4000m: {u_4000_cl06:.2f} m/s")
+    for u in (20, 30):
+        if not u_lo <= u <= u_hi:
+            print(f"{u} m/s is outside the sweep ({u_lo:.0f}-{u_hi:.0f} m/s), no duration")
+            continue
+        print(f"{altitude:.0f}m, {u} m/s no sun duration: {cruise_energy_wmin / spline(u):.0f} min")
+        if u == 30:
+            d_sun = (cruise_energy_wmin + solar_power * 60) / spline(u)
+            print(f"{altitude:.0f}m, {u} m/s with sun duration: {d_sun:.0f} min")

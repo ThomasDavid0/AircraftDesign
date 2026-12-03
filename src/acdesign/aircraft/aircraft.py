@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from functools import cached_property
 from itertools import chain
 from pathlib import Path
 
@@ -8,18 +7,23 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
+from acdesign.aircraft.wing import Wing
+from acdesign.aircraft.wing_panel import WingPanel
 from acdesign.aircraft.wings import Wings
 from acdesign.atmosphere import Atmosphere
-from acdesign.avl.avl_runner import run_avl
+from acdesign.avl.avl_runner import AVLError, run_avl
 from acdesign.avl.keywords import kwdict
 from acdesign.avl.parse_avl_output import parse_strip_force_df, parse_total_forces
+from acdesign.environment import avl_workspace as get_avl_workspace
 from acdesign.performance.aero import FuseAero
 from acdesign.performance.propulsion import PropulsionSystem
+
+G = 9.81
 
 
 @dataclass
 class Aircraft:
-    """An self in AVL sign convention x aft, y right, z up."""
+    """An aircraft in AVL sign convention x aft, y right, z up."""
 
     name: str
     components: list[Wings]
@@ -29,6 +33,8 @@ class Aircraft:
     mass: g.Mass
     propulsion: PropulsionSystem | None = None
     cd0_offset: float = 0.0
+    pitch_control: str | None = "elevator"  # control AVL uses to trim Cm to zero
+    yaw_control: str | None = "rudder"  # control AVL uses to trim Cn to zero
 
     @property
     def wing(self):
@@ -85,92 +91,159 @@ class Aircraft:
         )
         return avl_header + avl_components
 
+    def avl_surfaces(self) -> list[tuple[Wing, int, WingPanel]]:
+        """(wing, panel index, panel) for each AVL surface, in the order they are
+        written to the AVL file, YDUPLICATE images included."""
+        return [
+            (w, i, p)
+            for c in self.components
+            for w in c.wings
+            for i, p in enumerate(w.panels)
+            for _ in range(2 if p.sym else 1)
+        ]
+
+    def trim_commands(self) -> list[str]:
+        """AVL OPER commands that trim pitch and yaw moments with the named controls."""
+        commands = []
+        for control, moment in ((self.pitch_control, "pm"), (self.yaw_control, "ym")):
+            if control is None:
+                continue
+            if control not in self.controls:
+                raise ValueError(
+                    f"{self.name} has no control named {control!r} to trim {moment}; "
+                    f"controls are {list(self.controls)}"
+                )
+            commands.append(f"{self.controls[control].lower()} {moment} 0")
+        return commands
+
+    def section_coefficients(self, strips: pd.DataFrame) -> pd.DataFrame:
+        """2D airfoil alpha, Cm and Cd for each AVL strip, from its cl and re.
+
+        strips needs the surface_id, Chord, Area, cl and re columns from the strip
+        forces file. Where a panel has more than one airfoil, results from their
+        polars are blended linearly along the span.
+        """
+        surfaces = self.avl_surfaces()
+        n_surfaces = strips.surface_id.max() + 1
+        if n_surfaces != len(surfaces):
+            raise ValueError(
+                f"AVL output has {n_surfaces} surfaces, {self.name} defines {len(surfaces)}"
+            )
+        results = []
+        for surface_id, sdf in strips.groupby("surface_id", sort=True):
+            wing, i, panel = surfaces[surface_id]
+            name = f"{wing.name}_panel_{i}"
+            if sdf.surface.iloc[0].split(" ")[0] != name:
+                raise ValueError(f"AVL surface {sdf.surface.iloc[0]} is not {name}")
+            # spanwise position of each strip centre on the panel, 0 root to 1 tip
+            width = (sdf.Area / sdf.Chord).to_numpy()
+            y = (np.cumsum(width) - width / 2) / width.sum()
+            airfoils, weights = panel.airfoil_weights(y)
+            coeffs = np.zeros((len(sdf), 3))
+            for j, airfoil in enumerate(airfoils):
+                if not weights[:, j].any():
+                    continue
+                if airfoil.polar is None:
+                    raise ValueError(
+                        f"Airfoil {airfoil.name} on {name} has no polar, cannot calculate profile drag"
+                    )
+                polar = airfoil.polar.apply(
+                    sdf.re.to_numpy(), sdf.cl.to_numpy(), "cl", "oto"
+                ).loc[:, ["alpha", "Cm", "Cd"]]
+                coeffs += weights[:, [j]] * polar.to_numpy()
+            results.append(
+                pd.DataFrame(coeffs, columns=["alpha_2d", "Cm", "Cd"], index=sdf.index)
+            )
+        return strips.join(pd.concat(results))
+
     def calculate_drag(
         self,
         atm: Atmosphere,
         u: float,
         load_factor: float = 1.0,
         case_name: str | None = None,
-        avl_workspace: str | None = None,
+        avl_workspace: Path | str | None = None,
     ):
         """
-        Calculate the drag of the self at a given airspeed and load factor.
+        Calculate the drag of the aircraft at a given airspeed and load factor.
         """
-        case_name = case_name or f"u_{int(u):02d}"
+        case_name = case_name or f"u_{u:05.2f}".replace(".", "p")
+        avl_workspace = get_avl_workspace(avl_workspace)
 
-        cl = self.mass.m[0] * 9.81 * load_factor / (0.5 * atm.rho * u**2 * self.S)
+        cl = self.mass.m[0] * G * load_factor / (0.5 * atm.rho * u**2 * self.S)
         logger.info(f"Creating case u={u:.2f} m/s, cl={cl:.2f}")
 
         Path(avl_workspace, "geom.avl").write_text("\n".join(self.dump_avl(atm, u)))
 
         logger.info("Running AVL")
 
-        Path(avl_workspace, f"total_forces_{case_name}.out").unlink(missing_ok=True)
-        Path(avl_workspace, f"strip_forces_{case_name}.out").unlink(missing_ok=True)
-        _avl_output = run_avl(
+        total_file = Path(avl_workspace, f"total_forces_{case_name}.out")
+        strip_file = Path(avl_workspace, f"strip_forces_{case_name}.out")
+        total_file.unlink(missing_ok=True)
+        strip_file.unlink(missing_ok=True)
+        run_avl(
             [
                 "load geom.avl",
                 "oper",
                 f"a c {cl}",
-                "d1 pm 0",
-                "d2 ym 0",
+                *self.trim_commands(),
                 f"N {case_name}",
                 "x",
-                f"ft total_forces_{case_name}.out",
-                f"fs strip_forces_{case_name}.out",
+                f"ft {total_file.name}",
+                f"fs {strip_file.name}",
                 " ",
                 "QUIT",
             ],
             avl_workspace,
         )
+        if not total_file.exists() or not strip_file.exists():
+            raise AVLError(f"AVL did not write the output files for case {case_name}")
 
         logger.info("Parsing AVL output")
 
-        tfdf = parse_total_forces(Path(avl_workspace, f"total_forces_{case_name}.out"))
-        sfdf = parse_strip_force_df(
-            Path(avl_workspace, f"strip_forces_{case_name}.out")
-        ).loc[:, ["wing", "panel", "Xle", "Yle", "Zle", "Chord", "Area", "cl", "cd"]]
+        tfdf = parse_total_forces(total_file)
+        converged = abs(tfdf["CLtot"] - cl) <= 1e-3 * max(abs(cl), 1e-3)
+        if self.pitch_control is not None:
+            converged = converged and abs(tfdf["Cmtot"]) <= 1e-4
+        if not converged:
+            logger.warning(
+                f"AVL trim did not converge for {case_name}: CLtot={tfdf['CLtot']:.4f} "
+                f"(asked {cl:.4f}), Cmtot={tfdf['Cmtot']:.2e}"
+            )
+
+        sfdf = parse_strip_force_df(strip_file).loc[
+            :, ["surface_id", "surface", "Xle", "Yle", "Zle", "Chord", "Area", "cl", "cd"]
+        ]
         sfdf = sfdf.assign(re=atm.rho * u * sfdf.Chord / atm.mu)
-        sfdf = pd.merge(
-            sfdf, self.airfoil_df, how="left", on=["wing", "panel"], validate="m:1"
-        )
 
         logger.info("Calculating 2D airfoil drag")
 
-        df_2d = []
-        for name, airfoil in self.airfoils.items():
-            _df = sfdf.loc[sfdf.airfoil == name]
-            _odf = airfoil.polar.apply(_df.re, _df.cl, "cl", "oto")
-            _df = pd.concat([_df, _odf], axis=1)
-            df_2d.append(_df)
-
-        df = pd.concat(df_2d, ignore_index=True)
+        df = self.section_coefficients(sfdf)
         df = df.assign(Cdtot=df.cd + df.Cd)
 
         logger.info("Calculating fuselage drag")
 
         alpha = np.radians(tfdf["Alpha"])
-        body_results = []
+        body_cd = 0.0
         for body in self.bodies:
-            body_results.append(body(atm, u, alpha).iloc[0])
-        body_cd = sum([b.S * b.Cd for b in body_results]) / self.S
+            body_result = body(atm, u, alpha).iloc[0]
+            body_cd += body_result.S * body_result.Cd / self.S
 
-        wing_cd = sum(df.Cdtot * df.Area) / self.S
+        wing_cd = (df.Cdtot * df.Area).sum() / self.S
 
-        logger.info("Calculating total drag")
+        cd = wing_cd + body_cd + self.cd0_offset
 
-        cd = sum(df.Cdtot * df.Area / self.S) + body_cd + self.cd0_offset
-        
         return dict(
             case=case_name,
             u=u,
-            cl_req = cl,
-            cl=sum(df.cl * df.Area / self.S),
+            cl_req=cl,
+            cl=(df.cl * df.Area).sum() / self.S,
             cd=cd,
             alpha=np.degrees(alpha),
             wing_cd=wing_cd,
             body_cd=body_cd,
             misc_cd=self.cd0_offset,
+            converged=converged,
         )
 
     def calculate_design_point(
@@ -179,7 +252,7 @@ class Aircraft:
         u: float,
         load_factor: float = 1.0,
         case_name: str | None = None,
-        avl_workspace: str | None = None,
+        avl_workspace: Path | str | None = None,
     ):
         if self.propulsion is None:
             raise ValueError(f"{self.name} has no propulsion system, cannot calculate power")
@@ -190,21 +263,21 @@ class Aircraft:
     def airspeed_sweep(
         self,
         atm: Atmosphere,
-        u_min: int,
-        u_max: int,
-        u_step: int = 1,
+        u_min: float,
+        u_max: float,
+        u_step: float = 1,
         load_factor: float = 1.0,
-        avl_workspace: str | None = None,
+        avl_workspace: Path | str | None = None,
         case_name_suffix: str = "",
     ):
-        u_min = int(u_min)
-        u_max = int(u_max)
-        u_range = np.linspace(u_min, u_max, int((u_max - u_min + 1) // u_step))
+        """Design points from u_min to u_max inclusive, every u_step."""
+        u_range = np.arange(u_min, u_max + u_step / 2, u_step)
         results = []
         for u in u_range:
+            name = f"u_{u:02.0f}" if float(u).is_integer() else f"u_{u:05.2f}".replace(".", "p")
             results.append(
                 self.calculate_design_point(
-                    atm, u, load_factor, f"u_{int(u):02d}{case_name_suffix}", avl_workspace
+                    atm, u, load_factor, f"{name}{case_name_suffix}", avl_workspace
                 )
             )
         return pd.DataFrame(results)
@@ -225,28 +298,3 @@ class Aircraft:
                 if w.name == name:
                     return w
         raise ValueError(f"Wing {name} not found")
-
-    @cached_property
-    def airfoil_df(self):
-        return pd.DataFrame(
-            [
-                [w.name, i, k, a.name]
-                for c in self.components
-                for w in c.wings
-                for i, p in enumerate(w.panels)
-                for k, a in p.airfoils.items()
-                if a is not None
-            ],
-            columns=["wing", "panel", "position", "airfoil"],
-        ).drop_duplicates()
-
-    @cached_property
-    def airfoils(self):
-        return {
-            a.name: a
-            for c in self.components
-            for w in c.wings
-            for p in w.panels
-            for k, a in p.airfoils.items()
-            if a is not None
-        }
