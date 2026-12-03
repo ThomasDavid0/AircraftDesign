@@ -2,14 +2,18 @@ from acdesign.airfoils.airfoil import Airfoil, InterpolatedAirfoil
 import pytest
 from geometry import Point
 
+from pathlib import Path
+
+DATA = Path(__file__).parents[1] / "data"
+
 
 @pytest.fixture
 def affile():
-    return "tests/data/seligdatfile.txt"
+    return f"{DATA}/seligdatfile.txt"
 
 @pytest.fixture
 def affile2():
-    return "tests/data/goe222.dat"
+    return f"{DATA}/goe222.dat"
 
 def test_parse_selig(affile):
     af = Airfoil.parse_selig(affile)
@@ -81,8 +85,8 @@ def test_flat_airfoil():
 @pytest.fixture
 def ifoil():
     return InterpolatedAirfoil.build(
-        Airfoil.parse_selig("tests/data/rae101.dat"),
-        Airfoil.parse_selig("tests/data/e168.dat"),
+        Airfoil.parse_selig(f"{DATA}/rae101.dat"),
+        Airfoil.parse_selig(f"{DATA}/e168.dat"),
         0.5
     )
 

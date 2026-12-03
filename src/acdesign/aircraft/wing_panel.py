@@ -1,7 +1,6 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from json import dumps
-from pathlib import Path
 from typing import overload
 
 import geometry as g
@@ -262,8 +261,8 @@ class WingPanel:
             airfoil = self.get_airfoil(y)
             
             if atm is not None and u is not None and airfoil.polar is not None:
-                re = atm.rho * u * C[i] / atm.mu
-                alpha0, dclda = airfoil.polar.linear_approximation(re)
+                reynolds = atm.rho * u * C[i] / atm.mu
+                alpha0, dclda = airfoil.polar.linear_approximation(reynolds)
                 alpha0 = alpha0[0]
                 dclda = np.degrees(dclda)[0]
             else:
@@ -276,8 +275,10 @@ class WingPanel:
             
 
             if airfoil.name != "flat":
-                airfoil.dump_selig(avl_workspace() / f"{airfoil.name}.dat")
-                odata += kwdict["AFILE"](None, None, f"{airfoil.name}.dat")
+                # AVL reads the file name up to the first space
+                dat_file = re.sub(r"[^\w.-]", "_", airfoil.name) + ".dat"
+                airfoil.dump_selig(avl_workspace() / dat_file)
+                odata += kwdict["AFILE"](None, None, dat_file)
 
             if self.control is not None:
                 odata += kwdict["CONTROL"](
@@ -325,7 +326,7 @@ class WingPanel:
                 )
             )
 
-        for i, (_y, af) in enumerate(self.airfoils.items()):
+        for _y, af in self.airfoils.items():
             if af.name == "flat":
                 continue
             fig.add_trace(
@@ -396,7 +397,7 @@ class WingPanel:
 
         drot = self.dihedral_rotation()
 
-        for i, _y in enumerate(self.ribs):
+        for _y in self.ribs:
             _le = self.le_point(_y) + shift
             afoil = self.get_airfoil(_y)
             afpoints = drot.transform_point(afoil.body_points() * self.C(_y)) + _le
@@ -428,7 +429,7 @@ class WingPanel:
                 )
             )
 
-        for i, (_y, af) in enumerate(self.airfoils.items()):
+        for _y, af in self.airfoils.items():
             _le = self.le_point(_y) + shift
             afoil = drot.transform_point(af.body_points() * self.C(_y)) + _le
 

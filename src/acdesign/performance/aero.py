@@ -6,7 +6,6 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-import xarray as xr
 
 from acdesign.airfoils.polar import UIUCPolar
 from acdesign.atmosphere import Atmosphere
@@ -63,11 +62,12 @@ class FuseAero:
         # Potential flow lift + viscous crossflow lift
         # Normalized by wetted area S to match your reference system
         cl_potential = (2 * alpha * self.s_front) / self.swet
-        cl_crossflow = (self.cdc * (np.sin(alpha) ** 2) * np.cos(alpha) * self.s_plan) / self.swet
+        # crossflow normal force ~ sin(a)|sin(a)|: lift keeps the sign of alpha, drag is positive
+        cl_crossflow = (self.cdc * np.sin(alpha) * np.abs(np.sin(alpha)) * np.cos(alpha) * self.s_plan) / self.swet
         cl = cl_potential + cl_crossflow
 
 
-        cd = cd0 + (self.cdc * (np.sin(alpha) ** 3) * self.s_plan) / self.swet
+        cd = cd0 + (self.cdc * np.abs(np.sin(alpha)) ** 3 * self.s_plan) / self.swet
 
         vol = self.s_front * self.length
         cm = (2 * alpha * vol) / (self.swet * self.length)
@@ -135,7 +135,8 @@ class WingAero:
         mode: Literal["grid", "oto"] = "grid",
     ) -> pd.DataFrame:
         """
-        This will calculate a result for every v, l pair
+        One result row per (v, lift) pair, in input order: the pairs are v[i], lift[i]
+        in "oto" mode, and every combination (v varying fastest) in "grid" mode.
         """
         v = np.atleast_1d(v)
         lift = np.atleast_1d(lift)
@@ -157,30 +158,23 @@ class WingAero:
         svel = spanvel(ylocs)
         svel = svel / np.mean(svel)
 
-        sprops = pd.DataFrame(dict(yloc=ylocs, sload=sload, schord=schord, svel=svel))
-
-        local_lift = (
-            xr.DataArray(
-                np.outer(fac * lift, sload / n),
-                dims=["wing_l", "yloc"],
-                coords={"wing_l": lift, "yloc": ylocs},
+        # one row per (input case, strip); cases keep the order they were given in
+        ncase = len(v)
+        _idf = pd.DataFrame(
+            dict(
+                case=np.repeat(np.arange(ncase), n),
+                wing_l=np.repeat(lift, n),
+                fs_v=np.repeat(v, n),
+                yloc=np.tile(ylocs, ncase),
+                sload=np.tile(sload, ncase),
+                schord=np.tile(schord, ncase),
+                svel=np.tile(svel, ncase),
             )
-            .to_dataframe(name="local_lift")
-            .reset_index()
         )
-
-        local_v = (
-            xr.DataArray(
-                np.outer(v, svel),
-                dims=["fs_v", "yloc"],
-                coords={"fs_v": v, "yloc": ylocs},
-            )
-            .to_dataframe(name="v")
-            .reset_index()
+        _idf = _idf.assign(
+            local_lift=fac * _idf.wing_l * _idf.sload / n,
+            v=_idf.fs_v * _idf.svel,
         )
-
-        _idf = pd.concat([local_lift, local_v.drop(columns="yloc")], axis=1)
-        _idf = _idf.merge(sprops, on="yloc")
         _idf = _idf.assign(
             local_cl=2
             * _idf.local_lift * n
@@ -210,12 +204,18 @@ class WingAero:
 
         k = 1 / (np.pi * e * self.AR)
 
-        results = (pd.concat(panel_results)
-                   .rename(columns=dict(gcl="Cl", gcd0="Cd0", gcm="Cm"))
-                   .loc[:, ["wing_l", "fs_v", "Cl", "Cd0", "Cm"]]
-                   .groupby(["wing_l", "fs_v"]))
-
-        results = results.mean().reset_index()
+        results = (
+            pd.concat(panel_results)
+            .groupby("case", sort=True)
+            .agg(
+                wing_l=("wing_l", "first"),
+                fs_v=("fs_v", "first"),
+                Cl=("gcl", "mean"),
+                Cd0=("gcd0", "mean"),
+                Cm=("gcm", "mean"),
+            )
+            .reset_index(drop=True)
+        )
 
         results = results.assign(
             k=k,

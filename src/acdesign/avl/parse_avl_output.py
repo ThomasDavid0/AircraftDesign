@@ -1,9 +1,8 @@
 from pathlib import Path
-from typing import Literal, NamedTuple, TextIO
+from typing import NamedTuple, TextIO
 
-import numpy as np
 import pandas as pd
-from scipy.interpolate import CubicSpline, interp1d, make_interp_spline
+from scipy.interpolate import make_interp_spline
 
 
 def get_safe_name(key: str, keys: list[str]) -> str:

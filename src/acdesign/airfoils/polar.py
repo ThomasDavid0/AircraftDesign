@@ -1,10 +1,8 @@
 import urllib.request
 from collections import namedtuple
-from functools import cached_property
 from importlib.resources import files
 from io import TextIOWrapper
 from itertools import chain
-from pathlib import Path
 from typing import Literal
 from urllib.error import HTTPError
 

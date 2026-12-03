@@ -35,9 +35,8 @@ class Airfoil:
 
         self.thickness = max(self.points.y) - min(self.points.y)
 
-        self.mean_camber = 0.5 * g.PY(
-            self.top_func(self.top_surface.x) + self.btm_func(self.top_surface.x)
-        ) + g.PX(self.top_surface.x)
+        x = self.top_surface.x[::-1]  # leading edge to trailing edge
+        self.mean_camber = 0.5 * g.PY(self.top_func(x) + self.btm_func(x)) + g.PX(x)
 
     def __str__(self):
         return self.name

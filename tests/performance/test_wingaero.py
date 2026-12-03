@@ -32,11 +32,21 @@ def test_call(wing: WingAero, op: OperatingPoint):
     ls, vs = np.meshgrid(l, v)
     ls, vs = ls.flatten(), vs.flatten()
     
-    res = wing(op.atm, vs, ls)
+    res = wing(op.atm, vs, ls, mode="oto")
 
     np.testing.assert_array_almost_equal(res.lift, ls)
 
 def test_v_min_drag(wing: WingAero, op: OperatingPoint):
     vmin = wing.minimize(lambda row: row.drag, op.atm, np.array([10, 12]) * 9.81)
-    assert vmin.fs_v == approx(17.84, rel=0.01)
+    assert vmin.fs_v.iloc[0] == approx(17.84, rel=0.01)
+    # minimum drag speed scales with sqrt(lift)
+    assert vmin.fs_v.iloc[1] == approx(17.84 * np.sqrt(1.2), rel=0.01)
 
+
+
+def test_call_keeps_input_order_and_duplicates(wing: WingAero, op: OperatingPoint):
+    v = np.array([20, 10, 20, 15])
+    lift = np.array([20, 10, 20, 5])
+    res = wing(op.atm, v, lift, mode="oto")
+    np.testing.assert_array_equal(res.fs_v, v)
+    np.testing.assert_array_almost_equal(res.lift, lift)

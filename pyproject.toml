@@ -30,5 +30,15 @@ dev = [
     "ruff>=0.6",
 ]
 
+[tool.ruff.lint]
+select = ["F", "E9", "B", "PLE", "UP"]
+ignore = [
+    "B905",  # zip without strict=
+    "UP015", # redundant open modes
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]  # re-exports
+
 [tool.ruff.lint.flake8-comprehensions]
 allow-dict-calls-with-keyword-arguments = true

@@ -1,6 +1,5 @@
 
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -8,7 +7,7 @@ import pandas as pd
 
 from acdesign.atmosphere import Atmosphere
 
-from .propeller import ConstantPropeller, LookupPropeller, Propeller, EmpiricalPropeller
+from .propeller import Propeller
 
 
 @dataclass

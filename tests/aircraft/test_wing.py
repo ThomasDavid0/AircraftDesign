@@ -4,9 +4,11 @@ from pytest import approx, fixture, mark
 
 from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import ControlSurface, WingPanel
-from acdesign.aircraft.wings import Wings
 from acdesign.airfoils.airfoil import Airfoil, InterpolatedAirfoil
-from tests.performance.conftest import wing
+
+from pathlib import Path
+
+DATA = Path(__file__).parents[1] / "data"
 
 
 def test_create_trapezoidal_panel_geometry():
@@ -44,7 +46,7 @@ def test_get_elliptical_panel_hinge_location():
 
 def test_get_exact_airfoil_at_spanwise_location():
     panel = WingPanel.trapz_crct(
-        1, 0.3, 0.2, airfoils={0: Airfoil.parse_selig("tests/data/goe222.dat")}
+        1, 0.3, 0.2, airfoils={0: Airfoil.parse_selig(f"{DATA}/goe222.dat")}
     )
     assert panel.get_airfoil(0.5).name == "GOE 222 (MVA H.33) AIRFOIL"
 
@@ -55,8 +57,8 @@ def test_get_interpolated_airfoil_at_spanwise_location():
         0.3,
         0.2,
         airfoils={
-            0: Airfoil.parse_selig("tests/data/rae101.dat"),
-            1: Airfoil.parse_selig("tests/data/e168.dat"),
+            0: Airfoil.parse_selig(f"{DATA}/rae101.dat"),
+            1: Airfoil.parse_selig(f"{DATA}/e168.dat"),
         },
     )
     af = panel.get_airfoil(0.5)
@@ -65,19 +67,26 @@ def test_get_interpolated_airfoil_at_spanwise_location():
     assert af.otbd.name == "E168  (12.45%)"
 
 
-def test_wingpanel_create_avl_ribs():
+def test_wingpanel_create_avl_surface(monkeypatch, tmp_path):
+    import acdesign.environment
+    monkeypatch.setattr(acdesign.environment, "AVL_WORKSPACE", str(tmp_path))
     wingpanel = WingPanel.trapz_crct(
         1.0, 0.3, 0.2, 0.25, 
         control=ControlSurface("flap", 0.2, 0.3, 1.0),
         airfoils={
-            0: Airfoil.parse_selig("tests/data/rae101.dat"),
-            1: Airfoil.parse_selig("tests/data/e168.dat"),
+            0: Airfoil.parse_selig(f"{DATA}/rae101.dat"),
+            1: Airfoil.parse_selig(f"{DATA}/e168.dat"),
         },
     )
 
-    avl_ribs = wingpanel.create_avl_ribs()
+    lines = wingpanel.create_avl_surface(name="test_panel")
 
-    assert sum(np.array(avl_ribs) == "SECTION") == 2
+    assert lines.count("SECTION") == 2
+    assert lines.count("CONTROL") == 2
+    afiles = [l for l in lines if l.endswith(".dat")]
+    assert len(afiles) == 2
+    assert not any(" " in f for f in afiles)
+    assert sorted(p.name for p in tmp_path.glob("*.dat")) == sorted(afiles)
     
 
 @fixture
@@ -178,8 +187,8 @@ def test_te_point_is_aft_of_le():
 
 
 def test_get_airfoil_with_unsorted_and_offset_stations():
-    a = Airfoil.parse_selig("tests/data/rae101.dat")
-    b = Airfoil.parse_selig("tests/data/e168.dat")
+    a = Airfoil.parse_selig(f"{DATA}/rae101.dat")
+    b = Airfoil.parse_selig(f"{DATA}/e168.dat")
     panel = WingPanel.trapz_crct(1.0, 0.3, 0.3, airfoils={1.0: b, 0.5: a})
     assert panel.get_airfoil(0.2) is a  # inboard of the first station
     assert panel.get_airfoil(1.0) is b
