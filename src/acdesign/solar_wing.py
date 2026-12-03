@@ -323,10 +323,11 @@ def assess_solar_performance(
     battery_cells: int = 6,
     altitude: float = 6000,
 ):
-    """Print mission numbers from an airspeed sweep.
+    """Print mission numbers from an airspeed sweep and return them in a dict.
 
     altitude only labels the output: it must match the atmosphere the sweep used.
-    Durations are only given for airspeeds inside the sweep.
+    Durations are only given for airspeeds inside the sweep. Solar-assisted
+    endurance is inf when solar power covers the power needed (energy-neutral).
     """
     wing = aircraft.wing[0]
     print(
@@ -340,10 +341,11 @@ def assess_solar_performance(
         2 * aircraft.mass.m[0] * G / (Atmosphere.alt(4000).rho * aircraft.S * max_cl)
     ) ** 0.5
     print(f"Landing airspeed @ 4000m: {u_4000_cl06:.2f} m/s")
+    summary = dict(landing_speed=u_4000_cl06)
 
     if results is None:
         print("No results provided, skipping solar performance assessment.")
-        return
+        return summary
 
     u_lo, u_hi = results.u.min(), results.u.max()
     spline = make_interp_spline(results.u, results.power)
@@ -355,6 +357,7 @@ def assess_solar_performance(
     bracket = [max(12, u_lo), u_hi]
     if objective(bracket[0]) * objective(bracket[1]) < 0:
         result = root_scalar(objective, bracket=bracket, method="brentq")
+        summary["max_solar_speed"] = result.root
         print(f"Max solar airspeed at {altitude:.0f} m: {result.root:.2f} m/s")
     elif objective(bracket[0]) < 0:
         print(f"Solar power ({solar_power:.0f} W) is below the power needed at {bracket[0]:.0f}-{bracket[1]:.0f} m/s")
@@ -370,12 +373,35 @@ def assess_solar_performance(
     cruise_capacity = battery_capacity * 0.7 - climb_capacity
     print(f"Cruise capacity remaining (to 30%): {cruise_capacity:.2f} Ah")
     cruise_energy_wmin = cruise_capacity * CELL_VOLTAGE * battery_cells * 60
+    summary.update(
+        solar_power=solar_power,
+        climb_capacity=climb_capacity,
+        cruise_capacity=cruise_capacity,
+        endurance_no_sun={},
+        endurance_sun={},
+    )
 
     for u in (20, 30):
         if not u_lo <= u <= u_hi:
             print(f"{u} m/s is outside the sweep ({u_lo:.0f}-{u_hi:.0f} m/s), no duration")
             continue
-        print(f"{altitude:.0f}m, {u} m/s no sun duration: {cruise_energy_wmin / spline(u):.0f} min")
+        power = float(spline(u))
+        summary["endurance_no_sun"][u] = cruise_energy_wmin / power
+        print(f"{altitude:.0f}m, {u} m/s no sun duration: {cruise_energy_wmin / power:.0f} min")
         if u == 30:
-            d_sun = (cruise_energy_wmin + solar_power * 60) / spline(u)
-            print(f"{altitude:.0f}m, {u} m/s with sun duration: {d_sun:.0f} min")
+            # The sun supplies part of the power, so the battery only covers the rest
+            net_power = power - solar_power
+            if net_power <= 0:
+                summary["endurance_sun"][u] = np.inf
+                print(
+                    f"{altitude:.0f}m, {u} m/s with sun duration: unlimited, solar power "
+                    f"({solar_power:.0f} W) covers the {power:.0f} W needed (energy-neutral)"
+                )
+            else:
+                summary["endurance_sun"][u] = cruise_energy_wmin / net_power
+                print(
+                    f"{altitude:.0f}m, {u} m/s with sun duration: "
+                    f"{cruise_energy_wmin / net_power:.0f} min"
+                )
+
+    return summary
