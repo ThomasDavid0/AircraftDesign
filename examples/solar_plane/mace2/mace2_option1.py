@@ -16,7 +16,9 @@ from acdesign.performance.propeller import EmpiricalPropeller
 from acdesign.performance.propulsion import FactorMotor, PropulsionSystem
 from acdesign.solar_wing import SolarWing
 
-avl_workspace = Path("examples/solar_plane/mace2/avl_workspace")
+HERE = Path(__file__).parent
+# each option gets its own AVL workspace, so their outputs do not overwrite each other
+avl_workspace = HERE / "avl_workspace" / "option1"
 avl_workspace.mkdir(parents=True, exist_ok=True)
 wing_airfoil = Airfoil.local("SG6041")
 tail_airfoil = Airfoil.local("SD8020")
@@ -94,7 +96,7 @@ aircraft = Aircraft(
     ),
 )
 npanels = main_wing.npanels + hstab.npanels
-results_file = Path("examples/solar_plane/mace2", "mace2_option1.csv")
+results_file = HERE / "mace2_option1.csv"
 if not results_file.exists():
     results = aircraft.airspeed_sweep(
         Atmosphere.alt(6000), 9, 30, 1, 1.0, avl_workspace, "_6000m"
