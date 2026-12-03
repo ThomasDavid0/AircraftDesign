@@ -9,7 +9,8 @@ def test_fuse_drag(op, fd):
     f = fd(op.atm, op.V, 0).iloc[0]
 
     assert f["S"] == approx(0.785398, 1e-4)
-    assert f["re"] == approx(3096098.6, 1e-3)
+    # sea-level mu from the atmosphere table (1.79e-5), not the old 1.82e-5 constant
+    assert f["re"] == approx(3148528, 1e-3)
     # Schlichting flat plate 0.00365 x form factor 1.2, plus a little crossflow
     # drag at the -2 deg setting angle
     assert f["Cd"] == approx(0.00365 * 1.2, 1e-2)
