@@ -195,3 +195,19 @@ def test_get_airfoil_with_unsorted_and_offset_stations():
     mid = panel.get_airfoil(0.75)
     assert isinstance(mid, InterpolatedAirfoil)
     assert mid.prop == approx(0.5)
+
+
+def test_avl_surface_camber_not_counted_twice(tmp_path):
+    from acdesign.atmosphere import Atmosphere
+
+    panel = WingPanel.trapz_crct(2.0, 0.3, 0.3, airfoils={0: Airfoil.local("SG6041")})
+    lines = panel.create_avl_surface(
+        name="w", atm=Atmosphere.alt(6000), u=15, workspace=tmp_path
+    )
+    sections = [lines[i + 1].split() for i, l in enumerate(lines) if l == "SECTION"]
+    claf = [float(lines[i + 1]) for i, l in enumerate(lines) if l == "CLAF"]
+    # camber comes from the AFILE, so no -alpha0 incidence on top of it
+    assert lines.count("AFILE") == 2
+    assert all(float(s[4]) == 0.0 for s in sections)
+    # the polar still sets the lift slope
+    assert all(c != 1.0 for c in claf)

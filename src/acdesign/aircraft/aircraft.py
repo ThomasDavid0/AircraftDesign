@@ -75,9 +75,9 @@ class Aircraft:
         Airfoil .dat files are written to workspace (AVL_WORKSPACE if None): it
         must be the directory AVL is run from, as the file names are relative.
 
-        With atm and u, each section's incidence and lift slope are set from its
-        polar at the local Re, so the file is only valid for that operating point.
-        Without them, sections use their camber line only.
+        Sections get their camber from the airfoil file (AFILE). With atm and u,
+        each section's lift slope (CLAF) is also set from its polar at the local
+        Re, so the file is only valid for that operating point.
         """
         avl_header = kwdict["HEADER"](
             self.name,

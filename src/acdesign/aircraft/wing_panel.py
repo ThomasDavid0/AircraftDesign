@@ -262,9 +262,9 @@ class WingPanel:
         C = self.C(self.all_ribs)
 
         for i, y in enumerate(self.all_ribs):
-            
             airfoil = self.get_airfoil(y)
-            
+            has_afile = airfoil.name != "flat"
+
             if atm is not None and u is not None and airfoil.polar is not None:
                 reynolds = atm.rho * u * C[i] / atm.mu
                 alpha0, dclda = airfoil.polar.linear_approximation(reynolds)
@@ -272,14 +272,20 @@ class WingPanel:
                 dclda = np.degrees(dclda)[0]
             else:
                 alpha0, dclda = 0.0, 2 * np.pi
+            # The AFILE camber line already gives AVL the section's zero-lift
+            # angle (and its Cm0), so setting the incidence to -alpha0 from the
+            # polar as well would count camber twice. Keep the camber line, which
+            # also carries the pitching moment the trim needs, and use the polar
+            # only for the lift slope (CLAF). The small difference between AVL's
+            # thin-airfoil alpha0 and the measured one is ignored.
+            ainc = 0.0 if has_afile else -alpha0
             odata += kwdict["SECTION"](
-                le_points.x[i], le_points.y[i], le_points.z[i], C[i], -alpha0
+                le_points.x[i], le_points.y[i], le_points.z[i], C[i], ainc
             )
 
             odata += kwdict["CLAF"](dclda / (2 * np.pi))
-            
 
-            if airfoil.name != "flat":
+            if has_afile:
                 # AVL reads the file name up to the first space
                 dat_file = re.sub(r"[^\w.-]", "_", airfoil.name) + ".dat"
                 airfoil.dump_selig(avl_workspace(workspace) / dat_file)
