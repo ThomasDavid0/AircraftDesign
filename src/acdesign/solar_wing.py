@@ -322,12 +322,21 @@ def assess_solar_performance(
     battery_capacity: float = 17.4,
     battery_cells: int = 6,
     altitude: float = 6000,
+    climb_height: float = 2000,
+    climb_time: float = 15 * 60,
+    climb_speed: float | None = None,
 ):
     """Print mission numbers from an airspeed sweep and return them in a dict.
 
-    altitude only labels the output: it must match the atmosphere the sweep used.
-    Durations are only given for airspeeds inside the sweep. Solar-assisted
-    endurance is inf when solar power covers the power needed (energy-neutral).
+    altitude must match the atmosphere the sweep used. Durations are only given
+    for airspeeds inside the sweep. Solar-assisted endurance is inf when solar
+    power covers the power needed (energy-neutral).
+
+    The climb gains climb_height (m) in climb_time (s) with no sun, at
+    climb_speed (m/s; the minimum-power speed of the sweep if None). Its power
+    comes from aircraft.propulsion with thrust = drag + m*g*climb_rate/u, so
+    propeller and motor losses apply. Drag is the level-flight drag from the
+    sweep at altitude.
     """
     wing = aircraft.wing[0]
     print(
@@ -364,10 +373,19 @@ def assess_solar_performance(
     else:
         print(f"Solar power ({solar_power:.0f} W) exceeds the power needed up to {bracket[1]:.0f} m/s")
 
-    # info on 2000m climb
-    climb_energy = (results.power.min()) * 60 * 15 + G * aircraft.mass.m[0] * 2000
-    climb_capacity = climb_energy / (battery_cells * CELL_VOLTAGE * 3600)
-    print("15 minutes at min power speed + 2000m climb, no sun:")
+    if aircraft.propulsion is None:
+        raise ValueError(f"{aircraft.name} has no propulsion system, cannot calculate climb power")
+    atm = Atmosphere.alt(altitude)
+    u_climb = results.u.iloc[results.power.argmin()] if climb_speed is None else climb_speed
+    climb_rate = climb_height / climb_time
+    drag = 0.5 * atm.rho * u_climb**2 * aircraft.S * np.interp(u_climb, results.u, results.cd)
+    thrust = drag + aircraft.mass.m[0] * G * climb_rate / u_climb
+    climb_power = float(np.squeeze(aircraft.propulsion(atm, u_climb, thrust)))
+    climb_capacity = climb_power * climb_time / (battery_cells * CELL_VOLTAGE * 3600)
+    print(
+        f"Climb {climb_height:.0f} m in {climb_time / 60:.0f} min at {u_climb:.1f} m/s "
+        f"({climb_rate:.2f} m/s), no sun: {climb_power:.0f} W"
+    )
     print(f"Capacity: {climb_capacity:.2f} Ah")
 
     cruise_capacity = battery_capacity * 0.7 - climb_capacity
@@ -375,6 +393,8 @@ def assess_solar_performance(
     cruise_energy_wmin = cruise_capacity * CELL_VOLTAGE * battery_cells * 60
     summary.update(
         solar_power=solar_power,
+        climb_speed=u_climb,
+        climb_power=climb_power,
         climb_capacity=climb_capacity,
         cruise_capacity=cruise_capacity,
         endurance_no_sun={},

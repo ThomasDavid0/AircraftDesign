@@ -5,7 +5,12 @@ import pytest
 from pytest import approx
 
 from acdesign.aircraft import Aircraft, Wing, WingPanel, Wings
-from acdesign.solar_wing import CELL_VOLTAGE, assess_solar_performance
+from acdesign.atmosphere import Atmosphere
+from acdesign.performance.propeller import EmpiricalPropeller
+from acdesign.performance.propulsion import FactorMotor, PropulsionSystem
+from acdesign.solar_wing import CELL_VOLTAGE, G, assess_solar_performance
+
+PROP_EFF, MOTOR_EFF = 0.6, 0.85
 
 
 @pytest.fixture
@@ -20,6 +25,9 @@ def aircraft():
         mass=g.Mass.point(8.0),
         pitch_control=None,
         yaw_control=None,
+        propulsion=PropulsionSystem(
+            EmpiricalPropeller(0.4, 0.25, PROP_EFF), FactorMotor(MOTOR_EFF, max_rpm=1e6)
+        ),
     )
 
 
@@ -42,3 +50,24 @@ def test_solar_endurance_unlimited_when_sun_covers_power(aircraft, capsys):
     summary = assess_solar_performance(sweep(600.0), aircraft, npanels=240, cell_power=2.5)
     assert summary["endurance_sun"][30] == np.inf
     assert "energy-neutral" in capsys.readouterr().out
+
+
+def test_climb_energy_goes_through_propulsion(aircraft):
+    results = sweep(600.0)
+    summary = assess_solar_performance(
+        results, aircraft, npanels=80, battery_cells=6, climb_height=2000, climb_time=900
+    )
+    u = 10.0  # minimum power speed of the sweep
+    assert summary["climb_speed"] == u
+    atm = Atmosphere.alt(6000)
+    drag_power = 0.5 * atm.rho * u**3 * aircraft.S * 0.03
+    eta = PROP_EFF * MOTOR_EFF
+    # level-flight power plus potential energy, both through the propulsive losses
+    energy = drag_power / eta * 900 + 8.0 * G * 2000 / eta
+    assert summary["climb_power"] * 900 == approx(energy, rel=1e-6)
+    assert summary["climb_capacity"] == approx(energy / (6 * CELL_VOLTAGE * 3600), rel=1e-6)
+
+
+def test_climb_speed_can_be_chosen(aircraft):
+    summary = assess_solar_performance(sweep(600.0), aircraft, npanels=80, climb_speed=15.0)
+    assert summary["climb_speed"] == 15.0
