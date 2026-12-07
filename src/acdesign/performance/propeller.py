@@ -137,8 +137,3 @@ class LookupPropeller(Propeller):
         rpm = self.ta_to_r(thrust, airspeed, rho)
         p = self.ta_to_p(thrust, airspeed, rho)
         return rpm, p / (2 * np.pi * rpm / 60)
-
-
-if __name__ == "__main__":
-    prop = LookupPropeller.load(22 * 25.4 / 1000, "mezjlik_2212")
-    print(prop.ta_to_r(20, 20, 1.225))

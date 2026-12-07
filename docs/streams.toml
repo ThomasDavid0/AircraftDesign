@@ -7,9 +7,9 @@
 name = "Performance pipeline fixes"
 issue = 2
 status = "Now"
-next = "User: decide the propulsion model proposal (plans/propulsion-model.md); then an agent builds it"
+next = "Agent: build the propulsion model with placeholder hardware; user: confirm the real props and motors"
 where = "main; propulsion proposal on branch propulsion-model"
-items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "plans/propulsion-model"]
+items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "plans/propulsion-model", "tasks/propulsion-hardware"]
 
 [[stream]]
 name = "Drag build-up and MACE0 flight tests"

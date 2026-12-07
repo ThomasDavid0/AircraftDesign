@@ -1,7 +1,7 @@
 ---
-state: needs-decision
-code: none
-next: "User: answer decisions 1-6 (hardware, data source, data in the repo); then an agent builds it"
+state: ready
+code: branch
+next: "Agent: build steps 1-5 and 7 with nominal APC props and catalogue motors; the MACE0 check waits on the hardware task"
 updated: 2026-12-07
 where: "branch propulsion-model, worktree ~/source/worktrees/propulsion-model"
 ---
@@ -97,33 +97,29 @@ is none (to be set when the data is in). The motor's range comes from Rm and I0
 ±20%. Drag and efficiency are independent, so their relative ranges are combined
 root-sum-square into the power band. The drag-only columns stay so both stay visible.
 
-## Decisions for the user
+## Decisions (user, 2026-12-07)
 
-1. **The actual hardware.** What props and motors does MACE0 fly (make, model, or
-   Kv/Rm/I0)? Are MACE2's 16×10 and 21×12 particular props (APC E, a folding prop,
-   Mejzlik), and which motors? The MACE0 check can't be done without its hardware.
-   Without MACE2 choices I would use catalogue motors sized to the climb power.
-2. **Where the prop data comes from.** I recommend **APC's published performance
-   files**: they cover most sizes at many rpm, which is what the Re lookup needs. They
-   come from APC's own blade-element code, not a wind tunnel, so use the UIUC
-   propeller database's measured data on a similar prop as the low end and as a
-   check. QPROP is only worth it for a prop with no published data and known
-   geometry, such as a custom folding prop. The two `mezjlik_*.csv` tables already in
-   the package have no source and are at one rpm. Do you know where they came from?
-3. **Putting the data in the repo.** The repo is public. The APC and UIUC files are
-   free to download, but they are someone else's data. Either commit the few tables
-   we use, converted, with the source and date (as the UIUC airfoils are now), or
-   commit a fetch script and keep the tables out. I recommend committing them, but
-   it's your call.
-4. **The old models.** Remove `EmpiricalPropeller` and `LookupPropeller`.
-   `LookupPropeller` gets replaced, and `EmpiricalPropeller` looks like a prop model
-   but isn't one. Keep `ConstantPropeller` and `FactorMotor` as an explicit fixed
-   efficiency for BUDDI and early sizing. I recommend this.
-5. **The band.** Add the propulsion range to the power band in the summary, combined
-   with drag root-sum-square, with the drag-only columns kept. I recommend this.
-6. **How far this item goes.** I recommend modelling the props named in each option
-   only, and adding a prop and pitch sweep to the MACE2 explorer as a separate item
-   later. The other way is to choose the prop for each option within this item.
+1. **The actual hardware: still open.** The user will confirm which props and motors
+   MACE0 flies and which MACE2 would use (tracked in
+   [propulsion-hardware.md](../tasks/propulsion-hardware.md)). Until then, build with
+   nominal hardware: APC Thin Electric props of the named sizes (12×6E for MACE0,
+   16×10E, and the nearest APC E size to 21×12) and catalogue motors sized to the
+   climb power, marked as placeholders. The MACE0 check (step 6) waits for the real
+   hardware.
+2. **Prop data: APC's published files, with UIUC measured data as a check.** The
+   Mejzlik tables came from the manufacturer. Take all of this data with a pinch of
+   salt: the band should be wide, with the low end set from measured data or a
+   derating, and the summary should say the propulsion figures are uncertain.
+3. **Data in the repo.** The Mejzlik tables stay out, and are removed from
+   `src/acdesign/data/propellers/` (they are still in git history). APC's files are
+   public downloads from their website, so the few converted tables we use can be
+   committed with their source and date.
+4. **The old models: agreed.** Remove `EmpiricalPropeller` and `LookupPropeller`. Keep
+   `ConstantPropeller` and `FactorMotor` as an explicit fixed efficiency.
+5. **The band: agreed.** The propulsion range goes into the power band, combined with
+   drag root-sum-square, and the drag-only columns stay.
+6. **Scope: agreed.** Model the props named in each option. A prop and pitch sweep in
+   the MACE2 explorer is a separate item later.
 
 ## Steps, once decided
 
