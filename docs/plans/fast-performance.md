@@ -1,9 +1,8 @@
 ---
-state: needs-check
-code: branch
-next: "User: look over the fast model (aircraft/linear_model.py, explorer fast sweep) and merge fast-performance"
+state: done
+code: main
+next: "Done, merged 2026-12-07; possible next steps are listed at the end"
 updated: 2026-12-07
-where: "fast-performance"
 ---
 
 # Fast performance model for preliminary design optimisation
