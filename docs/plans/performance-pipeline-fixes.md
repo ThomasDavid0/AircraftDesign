@@ -30,7 +30,7 @@ The branch also carries the drag build-up ([drag-build-up.md](drag-build-up.md))
 
 - Check each row of the code review tables against the code and mark what is fixed;
   the commit messages say "from the code review" without listing rows.
-- [Polar fitting](../tasks/polar-fitting.md) and the [propulsion model](../tasks/propulsion-model.md):
+- [Polar fitting](../tasks/polar-fitting.md) and the [propulsion model](propulsion-model.md):
   the two largest accuracy gains in the pipeline review §2.
 - A regression test on one MACE2 operating point, so refactors cannot move the
   numbers unnoticed.
