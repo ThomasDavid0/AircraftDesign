@@ -8,7 +8,15 @@ from acdesign.environment import AVL_PROGRAM, avl_workspace
 # AVL output that means the run did not do what was asked. A missing AFILE
 # prints "File OPEN error" and "Airfoil file not found", then AVL carries on
 # with a flat plate.
-_FATAL_MARKERS = ("Open error on file", "File not processed", "File OPEN error", "not found")
+_FATAL_MARKERS = (
+    "Open error on file",
+    "File not processed",
+    "File OPEN error",
+    "not found",
+    # too few spanwise vortices for a surface's sections: AVL stops reading the
+    # geometry and carries on without a configuration
+    "Insufficient number of spanwise vortices",
+)
 
 
 class AVLError(RuntimeError):
@@ -30,8 +38,9 @@ def run_avl(
 
     Raises:
         AVLError: AVL failed to start, timed out, exited with an error, printed
-            anything on stderr, printed an ERROR, could not open a file, or
-            reported that something was "not found".
+            anything on stderr, printed an ERROR, could not open a file,
+            reported that something was "not found", or had too few spanwise
+            vortices for a surface's sections.
             Other "**" messages from AVL are logged as warnings.
     """
     workspace = avl_workspace(workspace)

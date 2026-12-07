@@ -170,40 +170,32 @@ def _(mo):
 
 @app.cell
 def _(craft, design, md, mo, os_cpus, pd, run):
-    # the committed sweep for an unchanged option, otherwise the cache, otherwise AVL
+    # the committed sweep for an unchanged option, otherwise the cache, otherwise
+    # the fast model until the button runs the full AVL sweep
     _match = next((k for k, o in md.OPTIONS.items() if o.aero_key() == design.aero_key()), None)
     _n = len(md.speeds(design))
+    sweep_button = None
     if _match is not None:
         sweep_df = pd.read_csv(md.OPTION_SWEEPS[_match])
         sweep_note = f"Aerodynamics as {_match}: using its committed sweep, `{md.OPTION_SWEEPS[_match].name}`."
     else:
         sweep_df = md.cached_sweep(craft)
         sweep_note = "Using the cached sweep for this geometry."
-        if sweep_df is None:
-            mo.stop(
-                not run.value,
-                mo.vstack(
-                    [
-                        mo.md("## Performance"),
-                        mo.callout(
-                            mo.md(
-                                f"This geometry has not been swept yet: **{_n} speeds** from "
-                                f"{design.u_min:.0f} to {design.u_max:.0f} m/s at {design.altitude:.0f} m, "
-                                f"about {max(10, round(_n * 50 / os_cpus))} s on {os_cpus} cores. "
-                                "Press the button to run AVL."
-                            ),
-                            kind="warn",
-                        ),
-                        run,
-                    ]
-                ),
+        if sweep_df is None and not run.value:
+            sweep_df = md.fast_sweep(craft)
+            sweep_note = (
+                "**Fast model**: one coarse AVL run, power within about 0.5% of the full "
+                f"sweep (docs/plans/fast-performance.md). The full sweep, {_n} speeds, takes "
+                f"about {max(10, round(_n * 50 / os_cpus))} s on {os_cpus} cores."
             )
+            sweep_button = run
+        elif sweep_df is None:
             with mo.status.progress_bar(
                 total=_n, title="Running AVL", subtitle=f"{_n} speeds, {os_cpus} at a time", remove_on_exit=True
             ) as _bar:
                 sweep_df = md.sweep(craft, progress=_bar.update)
             sweep_note = "Ran a new AVL sweep; it is cached for next time."
-    return sweep_df, sweep_note
+    return sweep_button, sweep_df, sweep_note
 
 
 @app.cell
@@ -258,7 +250,7 @@ def _():
 
 
 @app.cell
-def _(METRICS, baselines, mo, preset, result, sweep_note):
+def _(METRICS, baselines, mo, preset, result, sweep_button, sweep_note):
     def _range(key, sub, fmt):
         lo, hi = metric(result["low"], key, sub), metric(result["high"], key, sub)
         if lo is None or hi is None:
@@ -288,6 +280,7 @@ def _(METRICS, baselines, mo, preset, result, sweep_note):
         [
             mo.md("## Performance"),
             mo.md(f"<small>{sweep_note}</small>"),
+            *([sweep_button] if sweep_button is not None else []),
             mo.hstack([_card(*m) for m in METRICS], wrap=True, widths="equal"),
         ]
     )
