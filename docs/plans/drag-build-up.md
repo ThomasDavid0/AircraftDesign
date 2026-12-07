@@ -28,8 +28,10 @@ The comparison of the MACE0 model with the August and September glides, the
 powered circuits and the Kenya flight is in `docs/mace0_flight_test_review.md`,
 with the scripts and figures, a marimo notebook
 (`examples/solar_plane/mace0/mace0_flight_test_m.py`) and the extracted samples
-(`examples/solar_plane/mace0/flight_test_data/`). These are not committed yet:
-see [mace0-flight-data-public.md](../tasks/mace0-flight-data-public.md).
+(`examples/solar_plane/mace0/flight_test_data/`). They are work data and stay out
+of this public repo (decided 2026-12-07,
+[mace0-flight-data-public.md](../tasks/mace0-flight-data-public.md)); they exist only
+in the user's local checkout.
 
 Headline from that review: the glides support an extra airframe drag of about
 Cd 0.005 (range 0.001-0.010) with the props folded; freewheeling props add about

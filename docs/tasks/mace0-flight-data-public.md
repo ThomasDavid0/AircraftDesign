@@ -1,7 +1,6 @@
 ---
-state: needs-decision
+state: done
 code: none
-next: "User: can the MACE0 flight samples, flight test review and its scripts go in this public repo? If not, where do they live"
 updated: 2026-12-07
 ---
 
@@ -19,3 +18,10 @@ public and the data comes from work flights (`~/projects/work/MACE`):
 Options: commit them as they are; commit the review and notebook but keep the
 samples outside the repo (an env variable pointing at them); or keep all of it in
 the work project and link to it from here.
+
+## Decision (2026-12-07)
+
+Kept out of the public repo. The files stay in the working tree on the user's
+machine and are listed in `.git/info/exclude`, so git ignores them in this checkout
+only and their paths are not published. Moving them into `~/projects/work/MACE` is
+the user's choice.

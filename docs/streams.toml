@@ -15,8 +15,8 @@ items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "tasks/propu
 name = "Drag build-up and MACE0 flight tests"
 issue = 3
 status = "Now"
-next = "User: decide whether the MACE0 flight data can go in the public repo; look over the drag build-up"
-where = "review/performance-pipeline; flight data uncommitted in the working tree"
+next = "User: look over the drag build-up and whether the flight calibration stays in the MACE2 options"
+where = "review/performance-pipeline; MACE0 flight data local only (not in the repo)"
 items = ["plans/drag-build-up", "tasks/mace0-flight-data-public"]
 
 [[stream]]
