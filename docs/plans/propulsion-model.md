@@ -1,7 +1,7 @@
 ---
-state: needs-decision
+state: needs-check
 code: branch
-next: "User: decide how to treat the MACE0 gap, rechecked with today's drag (0.47 flown, 0.65 modelled, installed factor 0.73): leave, calibrate or widen the band"
+next: "User: look over branch propulsion-model and say whether to merge it; the MACE0 gap is left as a warning, to revisit with the real hardware"
 updated: 2026-12-07
 where: "branch propulsion-model, worktree ~/source/worktrees/propulsion-model"
 ---
@@ -204,6 +204,10 @@ APC's computed figures. Options:
    `FlightCalibration`, and decide whether it applies to MACE2.
 3. Set the low end of the propulsion range from the flights, so the band
    includes them.
+
+**Decision (user, 2026-12-07): option 1 for now.** The figures stay as the model gives
+them, with the warning in the MACE2 summary; the gap is to be considered again later,
+when the hardware is known.
 
 The real hardware (tasks/propulsion-hardware.md) would narrow this down: with Kv,
 Rm and I0, the `DCMotor` model can be checked against the low-speed windows,
