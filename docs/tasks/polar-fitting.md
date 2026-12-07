@@ -1,8 +1,9 @@
 ---
-state: ready
+state: in-progress
 code: none
-next: "Agent: replace the degree-4 polyfit with PCHIP/Akima per Re table, interpolate in log(Re), NaN and a flag outside the data"
+next: "Agent (in progress): replace the degree-4 polyfit with PCHIP/Akima per Re table, interpolate in log(Re), NaN and a flag outside the data"
 updated: 2026-12-07
+where: "branch polar-fitting (off review/performance-pipeline), worktree ~/source/worktrees/polar-fitting"
 ---
 
 # Polar fitting: interpolate instead of a degree-4 polynomial
