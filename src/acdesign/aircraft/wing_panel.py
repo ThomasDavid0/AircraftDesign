@@ -12,7 +12,9 @@ import plotly.graph_objects as go
 from acdesign.environment import avl_workspace
 from acdesign.airfoils.airfoil import Airfoil, InterpolatedAirfoil
 from acdesign.atmosphere import Atmosphere
+from acdesign.airfoils.polar import UIUCPolar
 from acdesign.avl.keywords import kwdict
+from acdesign.performance.drag import CLEAN, SurfaceCondition
 from acdesign.types import FloatArrayT
 
 
@@ -40,6 +42,8 @@ class WingPanel:
         airfoils: Airfoil mapping keyed by spanwise location between 0 and 1, or a single airfoil/"flat".
         ribs: Spanwise locations between 0 and 1 where ribs should be placed to describe the planform.
         control: Control surface, always full span of this panel.
+        surface: Surface condition (CLEAN or TRIPPED, see acdesign.performance.drag): which of
+            each airfoil's polars gives the profile drag and lift slope, and the profile drag range.
     """
 
     b: float
@@ -51,6 +55,7 @@ class WingPanel:
     airfoils: dict[float, Airfoil] = field(default_factory=lambda: {0: Airfoil.flat()})
     ribs: list[float] = field(default_factory=lambda: [0, 1])
     control: ControlSurface = None
+    surface: SurfaceCondition = CLEAN
 
     def __post_init__(self):
         self.S = self.s * np.cos(self.dihedral)
@@ -218,6 +223,10 @@ class WingPanel:
             return af0
         return InterpolatedAirfoil.build(af0, af1, weights[0, used[1]])
 
+    def section_polar(self, airfoil: Airfoil) -> UIUCPolar | None:
+        """The polar of one of this panel's airfoils for the panel's surface condition."""
+        return airfoil.polar_for(self.surface.name)
+
     def get_xhinge(self, y: float) -> float:
         """get the x/c location of the hinge at spanwise location y"""
         # st stands for equivalent straight taper
@@ -265,9 +274,10 @@ class WingPanel:
             airfoil = self.get_airfoil(y)
             has_afile = airfoil.name != "flat"
 
-            if atm is not None and u is not None and airfoil.polar is not None:
+            polar = self.section_polar(airfoil)
+            if atm is not None and u is not None and polar is not None:
                 reynolds = atm.rho * u * C[i] / atm.mu
-                alpha0, dclda = airfoil.polar.linear_approximation(reynolds)
+                alpha0, dclda = polar.linear_approximation(reynolds)
                 alpha0 = alpha0[0]
                 dclda = np.degrees(dclda)[0]
             else:

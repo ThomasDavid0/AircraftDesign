@@ -178,3 +178,30 @@ def test_clmax_interpolates_peak_cl():
     peaks = sg6041.lift.groupby("re").Cl.max()
     np.testing.assert_allclose(sg6041.clmax(peaks.index), peaks.to_numpy())
     assert sg6041.clmax(1e4)[0] == peaks.iloc[0]  # clipped, not extrapolated
+
+
+def test_drag_rows_that_disagree_with_their_wake_survey_are_dropped():
+    from acdesign.airfoils.polar import LFTDRGParser
+
+    df = pd.DataFrame(
+        dict(
+            alpha=[0.3, 1.9, 6.0],
+            Cl=[0.29, 0.41, 0.925],
+            Cd=[0.0139, 0.0169, 0.0128],
+            scd0=[0.0136, 0.0168, 0.1918],
+            scd1=[0.0139, 0.0168, 0.2046],
+            scd2=[0.0141, 0.0169, 0.0128],
+            scd3=[0.0140, 0.0172, 0.0124],
+            re=144195.0,
+        )
+    )
+    assert LFTDRGParser.drop_inconsistent_rows(df).Cl.tolist() == [0.29, 0.41]
+    # tables without a spanwise survey (all zero) are kept as they are
+    no_survey = df.assign(scd0=0.0, scd1=0.0, scd2=0.0, scd3=0.0)
+    assert len(LFTDRGParser.drop_inconsistent_rows(no_survey)) == 3
+
+
+def test_sg6041t_bad_repeat_point_is_gone():
+    sg6041t = UIUCPolar.local("SG6041T")
+    low_re = sg6041t.drag.loc[sg6041t.drag.re < 2e5]
+    assert len(low_re) == 12 and 0.925 not in low_re.Cl.tolist()

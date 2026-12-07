@@ -11,6 +11,7 @@ import numpy.typing as npt
 import pandas as pd
 import xarray as xr
 from bs4 import BeautifulSoup
+from loguru import logger
 from functools import partial
 
 all_resources = files("acdesign.data")
@@ -52,9 +53,30 @@ class LFTDRGParser:
         if ">>>" in headings[-1]:
             headings = headings[:-1] + [f"scd{i}" for i in range(len(rows[0]) - 3)]
 
-        df = pd.DataFrame(rows, columns=headings).astype("float").assign(re=re)
+        df = LFTDRGParser.drop_inconsistent_rows(
+            pd.DataFrame(rows, columns=headings).astype("float").assign(re=re)
+        )
 
         return df.assign(pre_stall=LFTDRGParser.pre_stall(df.Cl.to_numpy()))
+
+    @staticmethod
+    def drop_inconsistent_rows(df: pd.DataFrame, rtol: float = 0.5) -> pd.DataFrame:
+        """Drop drag rows whose Cd is more than rtol away from the mean of their own
+        spanwise wake-rake Cds (scd columns), where those were measured (non-zero).
+        Such a row is a bad survey, e.g. the repeat point at the end of the
+        SG6041T Re 144k table (Cd 0.0128 against spanwise 0.012-0.205)."""
+        scd = [c for c in df.columns if c.startswith("scd")]
+        if not scd or "Cd" not in df:
+            return df
+        spanwise = df[scd]
+        mean = spanwise.mean(axis=1)
+        bad = (spanwise > 0).all(axis=1) & ((df.Cd - mean).abs() > rtol * mean)
+        if bad.any():
+            logger.info(
+                f"Dropping {int(bad.sum())} drag row(s) at Re {df.re.iloc[0]:.0f} whose Cd "
+                f"disagrees with the spanwise Cds: Cl {df.Cl[bad].round(3).tolist()}"
+            )
+        return df.loc[~bad].reset_index(drop=True)
 
     @staticmethod
     def pre_stall(cl: npt.NDArray) -> npt.NDArray:

@@ -6,6 +6,7 @@ from pytest import approx
 
 from acdesign.aircraft import Aircraft, ControlSurface, Wing, WingPanel, Wings
 from acdesign.airfoils import Airfoil
+from acdesign.atmosphere import Atmosphere
 
 
 @pytest.fixture(scope="module")
@@ -160,3 +161,116 @@ def test_section_coefficients_flag_strips_outside_polar_data(aircraft):
 
     slow = flags(0.5, 2e4)  # below both
     assert not slow.re_in_range.any() and slow.re_below_range.all()
+
+
+SURFACES = ["wing_panel_0", "wing_panel_0 (YDUP)", "tail_panel_0", "tail_panel_0 (YDUP)"]
+
+
+def _all_strips(**kwargs):
+    return pd.concat([_strips(i, n, **kwargs) for i, n in enumerate(SURFACES)], ignore_index=True)
+
+
+@pytest.fixture
+def tripped_aircraft(sg6041):
+    from dataclasses import replace
+
+    from acdesign.performance.drag import TRIPPED, DragItem, FlightCalibration
+
+    wing = Wing(
+        "wing", g.P0(), [WingPanel.trapz_crct(2.0, 0.3, 0.3, airfoils={0: sg6041}, surface=TRIPPED)]
+    )
+    tail = Wing(
+        "tail", g.P0(), [WingPanel.trapz_crct(0.6, 0.15, 0.15, airfoils={0: sg6041})]
+    ).set_control(ControlSurface("elevator", 0.3, 0.3))
+    aircraft = Aircraft(
+        "tripped",
+        [Wings(g.P0(), [wing]), Wings(g.PX(1.0), [tail])],
+        [
+            DragItem("pod", 0.003, low=0.8, high=1.5),
+            DragItem("antennas", 0.0002, low=0.5, high=2.0, n=2),
+        ],
+        ref_wing=0,
+        reference_point=g.PX(0.1),
+        mass=g.Mass.point(2.0),
+        yaw_control=None,
+    )
+    return replace(aircraft, flight_calibration=FlightCalibration(0.002, low=0.0, high=0.003))
+
+
+def test_section_coefficients_use_each_panels_surface_condition(tripped_aircraft, sg6041):
+    res = tripped_aircraft.section_coefficients(_all_strips())
+    clean = sg6041.polar.apply(np.array([2e5]), np.array([0.5]), "cl", "oto").Cd.item()
+    tripped = sg6041.polar_for("tripped").apply(np.array([2e5]), np.array([0.5]), "cl", "oto").Cd.item()
+    assert tripped > clean
+    wing, tail = res.surface_id < 2, res.surface_id >= 2
+    np.testing.assert_allclose(res.Cd[wing], tripped)
+    np.testing.assert_allclose(res.Cd[tail], clean)
+    assert set(res.surface_condition[wing]) == {"tripped"}
+    assert set(res.surface_condition[tail]) == {"clean"}
+
+
+def test_drag_build_up_adds_the_parts_and_their_ranges(tripped_aircraft):
+    from acdesign.performance.drag import CLEAN, TRIPPED
+
+    ac = tripped_aircraft
+    strips = ac.section_coefficients(_all_strips()).assign(cd=0.001)
+    res = ac.drag_build_up(Atmosphere.alt(0), 15.0, 0.0, strips)
+
+    area = strips.Area
+    profile = {s: (strips.Cd * area)[strips.surface_condition == s].sum() / ac.S for s in ("clean", "tripped")}
+    assert res["profile_cd_tripped"] == approx(profile["tripped"])
+    assert res["profile_cd_clean"] == approx(profile["clean"])
+    assert res["induced_cd"] == approx(0.001 * area.sum() / ac.S)
+    assert res["cd_pod"] == approx(0.003 / ac.S)
+    assert res["cd_antennas"] == approx(0.0004 / ac.S)
+    assert res["parasite_cd"] == approx(0.0034 / ac.S)
+    assert res["calibration_cd"] == 0.002
+    assert res["cd"] == approx(res["wing_cd"] + res["parasite_cd"] + 0.002)
+
+    below = [
+        profile["tripped"] * (1 - TRIPPED.low),
+        profile["clean"] * (1 - CLEAN.low),
+        0.2 * 0.003 / ac.S,
+        0.5 * 0.0004 / ac.S,
+        0.002,
+    ]
+    above = [
+        profile["tripped"] * (TRIPPED.high - 1),
+        profile["clean"] * (CLEAN.high - 1),
+        0.5 * 0.003 / ac.S,
+        1.0 * 0.0004 / ac.S,
+        0.001,
+    ]
+    assert res["cd_low"] == approx(res["cd"] - np.sqrt(np.sum(np.square(below))))
+    assert res["cd_high"] == approx(res["cd"] + np.sqrt(np.sum(np.square(above))))
+
+
+def test_no_items_and_no_calibration_leave_only_the_profile_range(aircraft):
+    strips = aircraft.section_coefficients(_all_strips()).assign(cd=0.0)
+    res = aircraft.drag_build_up(Atmosphere.alt(0), 15.0, 0.0, strips)
+    assert res["parasite_cd"] == 0.0 and res["calibration_cd"] == 0.0
+    assert res["cd"] == approx(res["profile_cd"])
+    assert res["cd_low"] == approx(0.95 * res["cd"])  # CLEAN everywhere
+    assert res["cd_high"] == approx(1.25 * res["cd"])
+
+
+def test_drag_item_names_must_be_distinct(tripped_aircraft):
+    from dataclasses import replace
+
+    from acdesign.performance.drag import DragItem
+
+    with pytest.raises(ValueError, match="distinct"):
+        replace(tripped_aircraft, drag_items=[DragItem("Pod", 0.001), DragItem("pod", 0.002)])
+
+
+def test_re_coverage_reports_area_outside_the_drag_data(tripped_aircraft):
+    atm = Atmosphere.alt(0)
+    cov = tripped_aircraft.re_coverage(atm, 9.0, 24.0).set_index("wing")
+    wing, tail = cov.loc["wing"], cov.loc["tail"]
+    assert wing.polar == "SG6041T" and tail.polar == "SG6041"
+    assert wing.re_min == approx(atm.rho * 9.0 * 0.3 / atm.mu)
+    # 0.3 m chord: Re 1.85e5 to 4.9e5, inside the tripped data (1.44e5 to 4.99e5)
+    assert wing.area_below == 0.0 and wing.area_above == 0.0
+    assert wing.n_tables == 3
+    # 0.15 m chord at 9 m/s is Re 9.2e4, below the clean data's 1e5 everywhere
+    assert tail.area_below == 1.0 and tail.area_above == 0.0

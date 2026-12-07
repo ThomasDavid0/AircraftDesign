@@ -94,3 +94,22 @@ def test_interpolated_airfoil_points(ifoil: InterpolatedAirfoil):
     pts = ifoil.points
     assert isinstance(pts, Point)
     assert len(pts) == len(ifoil.inbd.points)
+
+def test_local_attaches_the_tripped_polar():
+    import pytest
+
+    from acdesign.airfoils import Airfoil
+
+    sg6041 = Airfoil.local("SG6041")
+    assert sg6041.polar.name == "SG6041"
+    assert sg6041.polar_for("clean") is sg6041.polar
+    assert sg6041.polar_for("tripped").name == "SG6041T"
+    # kept through geometry changes
+    assert sg6041.set_chord(2.0).polar_for("tripped") is sg6041.polar_for("tripped")
+
+    # no SD8020T in the data, so no tripped polar unless one is named
+    sd8020 = Airfoil.local("SD8020")
+    with pytest.raises(ValueError, match="tripped"):
+        sd8020.polar_for("tripped")
+    assert Airfoil.local("SD8020", tripped="SD8020T2").polar_for("tripped").name == "SD8020T2"
+    assert Airfoil.flat().polar_for("tripped") is None

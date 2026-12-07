@@ -12,6 +12,7 @@ from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import WingPanel
 from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
+from acdesign.performance.drag import TRIPPED, SurfaceCondition
 
 pw = 0.13  # solar cell width and length, m
 G = 9.81
@@ -20,6 +21,11 @@ CELL_VOLTAGE = 4.0  # LiPo volts per cell used for battery energy
 
 @dataclass
 class SolarWing:
+    """A wing covered in solar cells. Its panels get the surface condition given
+    to the constructors, TRIPPED by default: cell edges are unlikely to let the
+    flow stay laminar, so the profile drag comes from the airfoil's tripped
+    polar. Pass surface=CLEAN for a wing whose cells are faired in smoothly."""
+
     wing: Wing
     npanels: int
     cell_power = 2.5
@@ -45,10 +51,15 @@ class SolarWing:
         airfoil: Airfoil,
         control_w: float = 0,
         gap=0.03,
+        surface: SurfaceCondition = TRIPPED,
     ):
         b = nrows * pw + gap * 4
         C = gap + ncols * pw + max(control_w, gap)
-        wing = Wing(name or "solar wing", g.P0(), [WingPanel.trapezoidal(b, b * C, 1, airfoils={0: airfoil})])
+        wing = Wing(
+            name or "solar wing",
+            g.P0(),
+            [WingPanel.trapezoidal(b, b * C, 1, airfoils={0: airfoil}, surface=surface)],
+        )
         return SolarWing(
             wing,
             len(SolarWing.place_panels(wing, flap_w=control_w, aileron_w=control_w, gap=gap)) * 2,
@@ -68,6 +79,7 @@ class SolarWing:
         flap_w: float = 0,
         aileron_w: float = 0,
         gap: float = 0.03,
+        surface: SurfaceCondition = TRIPPED,
     ):
         b1 = nrows1 * pw + gap * 4
         b2 = nrows2 * pw + gap * 4
@@ -79,8 +91,8 @@ class SolarWing:
             name or "solar_wing",
             g.P0(),
             [
-                WingPanel.trapezoidal(b1, b1 * CR, 1, airfoils={0: airfoil}),
-                WingPanel.trapz_crct(b2, CR, CT, 0.25, airfoils={0: airfoil}),
+                WingPanel.trapezoidal(b1, b1 * CR, 1, airfoils={0: airfoil}, surface=surface),
+                WingPanel.trapz_crct(b2, CR, CT, 0.25, airfoils={0: airfoil}, surface=surface),
             ],
         )
         return SolarWing(
@@ -92,7 +104,14 @@ class SolarWing:
         )
 
     @staticmethod
-    def straight_to_elliptical(name: str, nrows1: int, nrows2: int, ncols: int, airfoil: Airfoil):
+    def straight_to_elliptical(
+        name: str,
+        nrows1: int,
+        nrows2: int,
+        ncols: int,
+        airfoil: Airfoil,
+        surface: SurfaceCondition = TRIPPED,
+    ):
         """
         a = b2/2
         b = C/2
@@ -123,8 +142,9 @@ class SolarWing:
             name or "solar_wing",
             g.P0(),
             [
-                WingPanel.trapezoidal(b1, b1 * C, 1, airfoils={0: airfoil}),
-                WingPanel.elliptical_cr(b2, C, tiploc=0.25, airfoils={0: airfoil}),
+                WingPanel.trapezoidal(b1, b1 * C, 1, airfoils={0: airfoil}, surface=surface),
+                # the cells stop just short of the tip, so the whole panel is tripped
+                WingPanel.elliptical_cr(b2, C, tiploc=0.25, airfoils={0: airfoil}, surface=surface),
             ],
         )
 

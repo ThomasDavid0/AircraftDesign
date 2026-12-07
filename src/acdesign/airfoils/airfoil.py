@@ -1,6 +1,6 @@
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from io import StringIO
 from pathlib import Path
 
@@ -16,7 +16,9 @@ from .polar import UIUCPolar, getresource, local_uiuc_airfoils
 class Airfoil:
     name: str
     points: Point  # this is on the X Y plane, x is chordwise, y is thickness direction, z is zero
-    polar: UIUCPolar | None
+    polar: UIUCPolar | None  # the clean (smooth model) polar
+    # polars for other surface conditions, keyed by SurfaceCondition.name, e.g. "tripped"
+    surface_polars: dict[str, UIUCPolar] = field(default_factory=dict, kw_only=True)
 
     def __post_init__(self):
         self.le_point = self.points[int(self.points.minloc().x[0])]
@@ -40,6 +42,20 @@ class Airfoil:
 
     def __str__(self):
         return self.name
+
+    def polar_for(self, surface: str = "clean") -> UIUCPolar | None:
+        """The polar for a surface condition: "clean" is self.polar, others come
+        from surface_polars. None if the airfoil has no polars at all (flat)."""
+        if surface == "clean" or (self.polar is None and not self.surface_polars):
+            return self.polar
+        try:
+            return self.surface_polars[surface]
+        except KeyError:
+            have = ["clean"] * (self.polar is not None) + list(self.surface_polars)
+            raise ValueError(
+                f"Airfoil {self.name} has no {surface!r} polar (it has {have}). Give one with "
+                f"Airfoil.local(name, tripped=...) or surface_polars, or use a clean surface"
+            ) from None
 
     def body_points(self, group: str = "points"):
         """The points of the airfoil in the avl body frame (x aft, y right, z up)"""
@@ -105,13 +121,22 @@ class Airfoil:
         )
 
     @staticmethod
-    def local(name: str, polar: UIUCPolar | None = None):
+    def local(name: str, polar: UIUCPolar | None = None, tripped: str | None = None):
         """Coordinates and UIUC polar for an airfoil in the package data.
-        Named after the file: the .dat header can contain spaces, which AVL can't read."""
+        Named after the file: the .dat header can contain spaces, which AVL can't read.
+
+        tripped names the UIUC polar to use for a "tripped" surface (see
+        SurfaceCondition), e.g. "SD8020T2". By default it is name + "T", the UIUC
+        name for the same section with a trip strip, if the package has it."""
+        if tripped is None and f"{name}T" in local_uiuc_airfoils():
+            tripped = f"{name}T"
         with getresource(f"uiuc/{name}.dat").open() as f:
-            return Airfoil.parse_selig(
+            airfoil = Airfoil.parse_selig(
                 f, name_override=name, polar=polar or UIUCPolar.local(name)
             )
+        if tripped is not None:
+            airfoil.surface_polars["tripped"] = UIUCPolar.local(tripped)
+        return airfoil
 
     @staticmethod
     def download(airfoilname: str, outfolder: Path | str | None = None, timeout: float = 30):
@@ -155,10 +180,10 @@ class Airfoil:
             PY(0.5 * (thick - self.te_thickness), len(self.points)) * xunit * surfaces
         )
 
-        return Airfoil(self.name, self.points + te_diff, self.polar)
+        return replace(self, points=self.points + te_diff)
 
     def set_chord(self, chord):
-        return Airfoil(self.name, self.points * chord / self.chord, self.polar)
+        return replace(self, points=self.points * chord / self.chord)
 
     def plot(self, fig=None, row=None, col=None):
         import plotly.graph_objects as go

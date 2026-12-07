@@ -15,7 +15,7 @@ from acdesign.avl.avl_runner import AVLError, run_avl
 from acdesign.avl.keywords import kwdict
 from acdesign.avl.parse_avl_output import parse_strip_force_df, parse_total_forces
 from acdesign.environment import avl_workspace as get_avl_workspace
-from acdesign.performance.aero import FuseAero
+from acdesign.performance.drag import DragItem, FlightCalibration, combine_ranges
 from acdesign.performance.propulsion import PropulsionSystem
 
 G = 9.81
@@ -23,16 +23,22 @@ G = 9.81
 
 @dataclass
 class Aircraft:
-    """An aircraft in AVL sign convention x aft, y right, z up."""
+    """An aircraft in AVL sign convention x aft, y right, z up.
+
+    Drag is the profile drag of each lifting panel (from the polar its surface
+    condition picks), AVL's induced drag, the drag_items (bodies, junctions,
+    gaps, protuberances, each with a range and a source) and a flight
+    calibration term, zero unless drag has been fitted to flight data.
+    """
 
     name: str
     components: list[Wings]
-    bodies: list[FuseAero]
+    drag_items: list[DragItem]
     ref_wing: int  # index of component to use for reference area, span, and chord
     reference_point: g.Point
     mass: g.Mass
     propulsion: PropulsionSystem | None = None
-    cd0_offset: float = 0.0
+    flight_calibration: FlightCalibration = FlightCalibration()
     pitch_control: str | None = "elevator"  # control AVL uses to trim Cm to zero
     yaw_control: str | None = "rudder"  # control AVL uses to trim Cn to zero
 
@@ -41,6 +47,9 @@ class Aircraft:
         return self.components[self.ref_wing]
 
     def __post_init__(self):
+        keys = [item.key for item in self.drag_items]
+        if len(set(keys)) != len(keys):
+            raise ValueError(f"{self.name}: drag item names must be distinct, got {keys}")
         self.S = self.components[self.ref_wing].S
         self.b = self.components[self.ref_wing].b
         self.C = self.components[self.ref_wing].C
@@ -131,8 +140,11 @@ class Aircraft:
         """2D airfoil alpha, Cm and Cd for each AVL strip, from its cl and re.
 
         strips needs the surface_id, Chord, Area, cl and re columns from the strip
-        forces file. Where a panel has more than one airfoil, results from their
-        polars are blended linearly along the span.
+        forces file. Each panel uses its airfoils' polars for the panel's surface
+        condition (clean or tripped). Where a panel has more than one airfoil,
+        results from their polars are blended linearly along the span.
+        surface_condition, profile_low and profile_high give the panel's surface
+        condition and the multipliers on Cd that bound its profile drag.
 
         Also adds re_in_range, cl_in_range and valid (False where any polar used
         for the strip had its Re clipped, or its Cl outside the measured data),
@@ -163,17 +175,18 @@ class Aircraft:
             for j, airfoil in enumerate(airfoils):
                 if not weights[:, j].any():
                     continue
-                if airfoil.polar is None:
+                section_polar = panel.section_polar(airfoil)
+                if section_polar is None:
                     raise ValueError(
                         f"Airfoil {airfoil.name} on {name} has no polar, cannot calculate profile drag"
                     )
-                polar = airfoil.polar.apply(sdf.re.to_numpy(), sdf.cl.to_numpy(), "cl", "oto")
+                polar = section_polar.apply(sdf.re.to_numpy(), sdf.cl.to_numpy(), "cl", "oto")
                 coeffs += weights[:, [j]] * polar.loc[:, ["alpha", "Cm", "Cd"]].to_numpy()
                 used = weights[:, j] > 0
                 re_in_range &= ~used | polar.re_in_range.to_numpy()
                 re_below_range |= used & polar.re_below_range.to_numpy()
                 cl_in_range &= ~used | polar.in_data_range.to_numpy()
-                clmax += weights[:, j] * airfoil.polar.clmax(sdf.re.to_numpy())
+                clmax += weights[:, j] * section_polar.clmax(sdf.re.to_numpy())
             results.append(
                 pd.DataFrame(coeffs, columns=["alpha_2d", "Cm", "Cd"], index=sdf.index).assign(
                     re_in_range=re_in_range,
@@ -181,6 +194,9 @@ class Aircraft:
                     cl_in_range=cl_in_range,
                     valid=re_in_range & cl_in_range,
                     clmax=clmax,
+                    surface_condition=panel.surface.name,
+                    profile_low=panel.surface.low,
+                    profile_high=panel.surface.high,
                 )
             )
         return strips.join(pd.concat(results))
@@ -196,9 +212,14 @@ class Aircraft:
         """
         Calculate the drag of the aircraft at a given airspeed and load factor.
 
+        cd is the likely drag coefficient, cd_low and cd_high the range from the
+        surface conditions, drag items and flight calibration (see drag_build_up
+        for the other columns).
+
         valid is False if any strip's profile drag came from outside the polar
         data (re_in_range and cl_in_range say which; re_below_range is True if
-        any strip's Re is below its polars' tables, rather than above). max_cl_clmax
+        any strip's Re is below its polars' tables, rather than above, and
+        re_below_area is the share of lifting area where it is). max_cl_clmax
         is the largest strip cl / clmax(Re), the stall margin.
         """
         case_name = case_name or f"u_{u:05.2f}".replace(".", "p")
@@ -255,7 +276,6 @@ class Aircraft:
         logger.info("Calculating 2D airfoil drag")
 
         df = self.section_coefficients(sfdf)
-        df = df.assign(Cdtot=df.cd + df.Cd)
         valid = bool(df.valid.all())
         max_cl_clmax = float((df.cl / df.clmax).max())
         if not valid:
@@ -266,35 +286,145 @@ class Aircraft:
                 f"cl {outside.cl.min():.2f}-{outside.cl.max():.2f}); max cl/clmax {max_cl_clmax:.2f}"
             )
 
-        logger.info("Calculating fuselage drag")
-
-        alpha = np.radians(tfdf["Alpha"])
-        body_cd = 0.0
-        for body in self.bodies:
-            body_result = body(atm, u, alpha).iloc[0]
-            body_cd += body_result.S * body_result.Cd / self.S
-
-        wing_cd = (df.Cdtot * df.Area).sum() / self.S
-
-        cd = wing_cd + body_cd + self.cd0_offset
-
+        alpha = float(tfdf["Alpha"])
         return dict(
             case=case_name,
             u=u,
             cl_req=cl,
             cl=(df.cl * df.Area).sum() / self.S,
-            cd=cd,
-            alpha=np.degrees(alpha),
-            wing_cd=wing_cd,
-            body_cd=body_cd,
-            misc_cd=self.cd0_offset,
+            alpha=alpha,
+            **self.drag_build_up(atm, u, np.radians(alpha), df),
             converged=converged,
             valid=valid,
             re_in_range=bool(df.re_in_range.all()),
             re_below_range=bool(df.re_below_range.any()),
+            re_below_area=float(df.Area[df.re_below_range].sum() / df.Area.sum()),
             cl_in_range=bool(df.cl_in_range.all()),
             max_cl_clmax=max_cl_clmax,
         )
+
+    def drag_items_table(self, atm: Atmosphere, u: float, alpha: float = 0.0) -> pd.DataFrame:
+        """The drag items at one operating point (alpha in radians), one row each:
+        drag area D/q (m^2) and coefficient on the reference area, likely, low and
+        high, with the source. Profile and induced drag are not in it: they need
+        AVL (see calculate_drag)."""
+        rows = []
+        for item in self.drag_items:
+            likely = item.drag_area(atm, u, alpha)
+            rows.append(
+                dict(
+                    item=item.name,
+                    n=item.n,
+                    drag_area=likely,
+                    drag_area_low=likely * item.low,
+                    drag_area_high=likely * item.high,
+                    cd=likely / self.S,
+                    cd_low=likely * item.low / self.S,
+                    cd_high=likely * item.high / self.S,
+                    source=item.source,
+                )
+            )
+        columns = ["item", "n", "drag_area", "drag_area_low", "drag_area_high", "cd", "cd_low", "cd_high", "source"]
+        return pd.DataFrame(rows, columns=columns)
+
+    def drag_build_up(
+        self, atm: Atmosphere, u: float, alpha: float, strips: pd.DataFrame
+    ) -> dict[str, float]:
+        """Drag coefficients from section_coefficients' strips at one operating
+        point (alpha in radians):
+
+        - profile_cd, from each panel's polar for its surface condition, and
+          profile_cd_<surface> for each surface condition;
+        - induced_cd, from AVL's strip cd;
+        - wing_cd, the two together;
+        - cd_<item> for each drag item, and parasite_cd, their sum;
+        - calibration_cd, the flight calibration term;
+        - cd, the total, and cd_low, cd_high, its range: the deviations of each
+          surface condition's profile drag, each item and the calibration from
+          their likely values, combined root-sum-square (see combine_ranges).
+          Induced drag is taken as exact.
+        """
+        out = {}
+        deviations = []
+        profile = strips.Cd * strips.Area / self.S
+        for surface, part in profile.groupby(strips.surface_condition, sort=True):
+            likely = part.sum()
+            out[f"profile_cd_{surface}"] = likely
+            deviations.append(
+                (
+                    (part * (1 - strips.profile_low[part.index])).sum(),
+                    (part * (strips.profile_high[part.index] - 1)).sum(),
+                )
+            )
+        profile_cd = profile.sum()
+        induced_cd = (strips.cd * strips.Area).sum() / self.S
+
+        items = self.drag_items_table(atm, u, alpha)
+        for item, row in zip(self.drag_items, items.itertuples()):
+            out[f"cd_{item.key}"] = row.cd
+            deviations.append((row.cd - row.cd_low, row.cd_high - row.cd))
+        parasite_cd = items.cd.sum()
+
+        cal = self.flight_calibration
+        deviations.append((cal.cd - cal.low, cal.high - cal.cd))
+
+        cd = profile_cd + induced_cd + parasite_cd + cal.cd
+        cd_low, cd_high = combine_ranges(cd, deviations)
+        return dict(
+            cd=cd,
+            cd_low=cd_low,
+            cd_high=cd_high,
+            wing_cd=profile_cd + induced_cd,
+            profile_cd=profile_cd,
+            induced_cd=induced_cd,
+            parasite_cd=parasite_cd,
+            calibration_cd=cal.cd,
+            **out,
+        )
+
+    def re_coverage(self, atm: Atmosphere, u_min: float, u_max: float, n: int = 400) -> pd.DataFrame:
+        """Whether the polar data covers the Re each lifting panel flies at
+        between u_min and u_max, one row per panel and airfoil polar.
+
+        re_min and re_max are the panel's Re at u_min on its smallest chord and
+        at u_max on its largest. data_re_min and data_re_max are the Re range of
+        the drag tables in the polar the panel's surface condition uses. Outside
+        them the nearest table is used and the result flagged (see
+        calculate_drag). area_below is the share of the panel's area (for that
+        airfoil) whose Re is below the data at u_min, area_above the share above
+        it at u_max. n_tables is the number of drag tables in the data range.
+        """
+        y = (np.arange(n) + 0.5) / n
+        rows = []
+        for wing in (w for c in self.components for w in c.wings):
+            for i, panel in enumerate(wing.panels):
+                chord = panel.C(y)
+                airfoils, weights = panel.airfoil_weights(y)
+                for j, airfoil in enumerate(airfoils):
+                    polar = panel.section_polar(airfoil)
+                    if polar is None or not weights[:, j].any():
+                        continue
+                    res = np.sort(polar.drag.re.unique())
+                    area = chord * weights[:, j]
+                    re_lo = atm.rho * u_min * chord / atm.mu
+                    re_hi = atm.rho * u_max * chord / atm.mu
+                    used = weights[:, j] > 0
+                    rows.append(
+                        dict(
+                            wing=wing.name,
+                            panel=i,
+                            surface=panel.surface.name,
+                            polar=polar.name,
+                            re_min=re_lo[used].min(),
+                            re_max=re_hi[used].max(),
+                            data_re_min=res[0],
+                            data_re_max=res[-1],
+                            n_tables=len(res),
+                            area_below=area[re_lo < res[0]].sum() / area.sum(),
+                            area_above=area[re_hi > res[-1]].sum() / area.sum(),
+                        )
+                    )
+        return pd.DataFrame(rows)
 
     def calculate_design_point(
         self,
@@ -304,11 +434,17 @@ class Aircraft:
         case_name: str | None = None,
         avl_workspace: Path | str | None = None,
     ):
+        """calculate_drag plus the electrical power needed for level flight at
+        the likely drag (power) and at the ends of its range (power_low, power_high)."""
         if self.propulsion is None:
             raise ValueError(f"{self.name} has no propulsion system, cannot calculate power")
         drag_df = self.calculate_drag(atm, u, load_factor, case_name, avl_workspace)
-        power = self.propulsion(atm, u, 0.5 * atm.rho * u**2 * self.S * drag_df["cd"])
-        return dict(**drag_df, power=power)
+        q_s = 0.5 * atm.rho * u**2 * self.S
+        power = {
+            name: float(np.squeeze(self.propulsion(atm, u, q_s * drag_df[cd])))
+            for name, cd in (("power", "cd"), ("power_low", "cd_low"), ("power_high", "cd_high"))
+        }
+        return dict(**drag_df, **power)
 
     def airspeed_sweep(
         self,
