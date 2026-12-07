@@ -1,0 +1,36 @@
+# The streams of work, cached from the GitHub project "AircraftDesign streams" (ThomasDavid0, project 1).
+# `scripts/streams_sync.py pull` refreshes status, issue and order from the project; `push` sends
+# `next`, `where`, the items and the derived fields back. Edit `next`, `where` and `items` here.
+# Items are paths under docs/ without the .md. Run scripts/status_board.py after editing.
+
+[[stream]]
+name = "Performance pipeline fixes"
+issue = 2
+status = "Now"
+next = "User: look over review/performance-pipeline and merge it to main. Agent: polar fitting, then the propulsion model"
+where = "review/performance-pipeline"
+items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "tasks/propulsion-model"]
+
+[[stream]]
+name = "Drag build-up and MACE0 flight tests"
+issue = 3
+status = "Now"
+next = "User: decide whether the MACE0 flight data can go in the public repo; look over the drag build-up"
+where = "review/performance-pipeline; flight data uncommitted in the working tree"
+items = ["plans/drag-build-up", "tasks/mace0-flight-data-public"]
+
+[[stream]]
+name = "MACE2 design options"
+issue = 4
+status = "Next"
+next = "Agent: parametric builder; then user: choose a configuration"
+where = "examples/solar_plane/mace2"
+items = ["tasks/mace2-option-choice", "tasks/mace2-parametric-builder"]
+
+[[stream]]
+name = "F3A design"
+issue = 5
+status = "Later"
+next = "Restarts when F3A design work resumes"
+where = "examples/f3a"
+items = ["tasks/f3a-avl-model"]
