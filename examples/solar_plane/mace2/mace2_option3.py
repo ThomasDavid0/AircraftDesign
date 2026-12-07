@@ -11,9 +11,8 @@ from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import ControlSurface, WingPanel
 from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
-from acdesign.performance.propeller import EmpiricalPropeller
-from acdesign.performance.propulsion import FactorMotor, PropulsionSystem
 from acdesign.solar_wing import SolarWing
+from mace2_design import OPTIONS, propulsion
 from mace2_drag import mace2_drag_items
 
 HERE = Path(__file__).parent
@@ -82,13 +81,8 @@ aircraft = Aircraft(
     reference_point=g.PX(0.5),
     mass=g.Mass.point(10.0),
     # no flight calibration: the drag items and the tripped polars are the estimate
-    propulsion=PropulsionSystem(
-        propeller=EmpiricalPropeller(
-            16 * 25.4 / 1000, 10 * 25.4 / 1000, 0.6
-        ),  # a 60% efficient 16x10 propeller
-        motor=FactorMotor(0.85),
-        n=1,
-    ),
+    # preliminary-design propulsion: the hardware is not chosen yet
+    propulsion=propulsion(OPTIONS["Option 3"]),
 )
 npanels = main_wing.npanels + hstab.npanels
 results_file = HERE / "mace2_option3.csv"
