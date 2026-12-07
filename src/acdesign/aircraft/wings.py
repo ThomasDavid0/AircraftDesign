@@ -5,6 +5,7 @@ from pathlib import Path
 import geometry as g
 
 from acdesign.aircraft.wing import Wing
+from acdesign.aircraft.wing_panel import FINE, AVLPanelling
 from acdesign.atmosphere import Atmosphere
 
 
@@ -30,10 +31,14 @@ class Wings:
         atm: Atmosphere | None,
         u: float | None,
         workspace: Path | str | None = None,
+        panelling: AVLPanelling = FINE,
     ):
         return list(
             chain(
-                *[w.dump_avl(component_id, self.offset, atm, u, workspace) for w in self.wings]
+                *[
+                    w.dump_avl(component_id, self.offset, atm, u, workspace, panelling)
+                    for w in self.wings
+                ]
             )
         )
 

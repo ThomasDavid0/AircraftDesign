@@ -4,11 +4,13 @@ from pathlib import Path
 
 import geometry as g
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 from loguru import logger
 
 from acdesign.aircraft.wing import Wing
-from acdesign.aircraft.wing_panel import WingPanel
+from acdesign.aircraft.linear_model import LinearAVLModel
+from acdesign.aircraft.wing_panel import COARSE, FINE, AVLPanelling, WingPanel
 from acdesign.aircraft.wings import Wings
 from acdesign.atmosphere import Atmosphere
 from acdesign.avl.avl_runner import AVLError, run_avl
@@ -19,6 +21,11 @@ from acdesign.performance.drag import DragItem, FlightCalibration, combine_range
 from acdesign.performance.propulsion import PropulsionSystem
 
 G = 9.81
+
+
+def sweep_case_name(u: float) -> str:
+    """Case name for a sweep speed: u_12, or u_12p50."""
+    return f"u_{u:02.0f}" if float(u).is_integer() else f"u_{u:05.2f}".replace(".", "p")
 
 
 @dataclass
@@ -41,6 +48,7 @@ class Aircraft:
     flight_calibration: FlightCalibration = FlightCalibration()
     pitch_control: str | None = "elevator"  # control AVL uses to trim Cm to zero
     yaw_control: str | None = "rudder"  # control AVL uses to trim Cn to zero
+    panelling: AVLPanelling = FINE  # vortices per AVL surface in calculate_drag
 
     @property
     def wing(self):
@@ -78,8 +86,10 @@ class Aircraft:
         atm: Atmosphere | None = None,
         u: float | None = None,
         workspace: Path | str | None = None,
+        panelling: AVLPanelling | None = None,
     ):
-        """Dump the AVL geometry file lines.
+        """Dump the AVL geometry file lines, with self.panelling unless panelling
+        is given.
 
         Airfoil .dat files are written to workspace (AVL_WORKSPACE if None): it
         must be the directory AVL is run from, as the file names are relative.
@@ -104,7 +114,7 @@ class Aircraft:
         avl_components = list(
             chain(
                 *[
-                    c.avl_component(i + 1, atm, u, workspace)
+                    c.avl_component(i + 1, atm, u, workspace, panelling or self.panelling)
                     for i, c in enumerate(self.components)
                 ]
             )
@@ -140,7 +150,8 @@ class Aircraft:
         """2D airfoil alpha, Cm and Cd for each AVL strip, from its cl and re.
 
         strips needs the surface_id, Chord, Area, cl and re columns from the strip
-        forces file. Each panel uses its airfoils' polars for the panel's surface
+        forces file. It may hold several operating points stacked, told apart by
+        a case column, each with every strip in file order. Each panel uses its airfoils' polars for the panel's surface
         condition (clean or tripped). Where a panel has more than one airfoil,
         results from their polars are blended linearly along the span.
         surface_condition, profile_low and profile_high give the panel's surface
@@ -166,8 +177,9 @@ class Aircraft:
             if sdf.surface.iloc[0].split(" ")[0] != name:
                 raise ValueError(f"AVL surface {sdf.surface.iloc[0]} is not {name}")
             # spanwise position of each strip centre on the panel, 0 root to 1 tip
-            width = (sdf.Area / sdf.Chord).to_numpy()
-            y = (np.cumsum(width) - width / 2) / width.sum()
+            width = sdf.Area / sdf.Chord
+            by_case = width.groupby(sdf["case"].to_numpy() if "case" in sdf else np.zeros(len(sdf)))
+            y = ((by_case.cumsum() - width / 2) / by_case.transform("sum")).to_numpy()
             airfoils, weights = panel.airfoil_weights(y)
             coeffs = np.zeros((len(sdf), 3))
             re_in_range = np.ones(len(sdf), dtype=bool)
@@ -283,6 +295,21 @@ class Aircraft:
         logger.info("Calculating 2D airfoil drag")
 
         df = self.section_coefficients(sfdf)
+        return self.drag_result(atm, u, cl, float(tfdf["Alpha"]), df, case_name, converged)
+
+    def drag_result(
+        self,
+        atm: Atmosphere,
+        u: float,
+        cl_req: float,
+        alpha: float,
+        strips: pd.DataFrame,
+        case_name: str,
+        converged: bool,
+    ) -> dict:
+        """calculate_drag's result from section_coefficients' strips at one
+        operating point (alpha in degrees, as AVL gives it)."""
+        df = strips
         valid = bool(df.valid.all())
         max_cl_clmax = float((df.cl / df.clmax).max())
         if not valid:
@@ -292,12 +319,10 @@ class Aircraft:
                 f"(Re {outside.re.min():.3g}-{outside.re.max():.3g}, "
                 f"cl {outside.cl.min():.2f}-{outside.cl.max():.2f}); max cl/clmax {max_cl_clmax:.2f}"
             )
-
-        alpha = float(tfdf["Alpha"])
         return dict(
             case=case_name,
             u=u,
-            cl_req=cl,
+            cl_req=cl_req,
             cl=(df.cl * df.Area).sum() / self.S,
             alpha=alpha,
             **self.drag_build_up(atm, u, np.radians(alpha), df),
@@ -453,12 +478,19 @@ class Aircraft:
         The likely rpm, efficiencies, current and propulsion_feasible come too."""
         if self.propulsion is None:
             raise ValueError(f"{self.name} has no propulsion system, cannot calculate power")
-        drag_df = self.calculate_drag(atm, u, load_factor, case_name, avl_workspace)
+        return self.with_power(atm, self.calculate_drag(atm, u, load_factor, case_name, avl_workspace))
+
+    def with_power(self, atm: Atmosphere, drag: dict) -> dict:
+        """A calculate_drag result with the power for level flight added (see
+        calculate_design_point)."""
+        if self.propulsion is None:
+            raise ValueError(f"{self.name} has no propulsion system, cannot calculate power")
+        u = drag["u"]
         q_s = 0.5 * atm.rho * u**2 * self.S
         power = self.propulsion.power_band(
-            atm, u, q_s * drag_df["cd"], q_s * drag_df["cd_low"], q_s * drag_df["cd_high"]
+            atm, u, q_s * drag["cd"], q_s * drag["cd_low"], q_s * drag["cd_high"]
         )
-        return dict(**drag_df, **power)
+        return dict(**drag, **power)
 
     def airspeed_sweep(
         self,
@@ -474,13 +506,50 @@ class Aircraft:
         u_range = np.arange(u_min, u_max + u_step / 2, u_step)
         results = []
         for u in u_range:
-            name = f"u_{u:02.0f}" if float(u).is_integer() else f"u_{u:05.2f}".replace(".", "p")
             results.append(
                 self.calculate_design_point(
-                    atm, u, load_factor, f"{name}{case_name_suffix}", avl_workspace
+                    atm, u, load_factor, f"{sweep_case_name(u)}{case_name_suffix}", avl_workspace
                 )
             )
         return pd.DataFrame(results)
+
+    def linear_model(
+        self,
+        atm: Atmosphere,
+        u_ref: float,
+        cl_nodes: npt.ArrayLike | None = None,
+        panelling: AVLPanelling = COARSE,
+        avl_workspace: Path | str | None = None,
+    ) -> "LinearAVLModel":
+        """A LinearAVLModel of this aircraft: one AVL run, then drag and power at
+        any speed, altitude and load factor in milliseconds. The lift slopes
+        (CLAF) are set for atm and u_ref. See acdesign.aircraft.linear_model."""
+        return LinearAVLModel.build(self, atm, u_ref, cl_nodes, panelling, avl_workspace)
+
+    def fast_airspeed_sweep(
+        self,
+        atm: Atmosphere,
+        u_min: float,
+        u_max: float,
+        u_step: float = 1,
+        load_factor: float = 1.0,
+        u_ref: float | None = None,
+        avl_workspace: Path | str | None = None,
+        case_name_suffix: str = "",
+        **kwargs,
+    ) -> pd.DataFrame:
+        """airspeed_sweep from a linear_model: the same columns, about 100x
+        faster, within about 0.4% on power for MACE2 (docs/plans/fast-performance.md).
+
+        The lift slopes are set at u_ref, the geometric mean of u_min and u_max
+        if None, the middle of the sweep's Re range. kwargs go to linear_model.
+        """
+        u_ref = u_ref or float(np.sqrt(u_min * u_max))
+        model = self.linear_model(atm, u_ref, avl_workspace=avl_workspace, **kwargs)
+        u_range = np.arange(u_min, u_max + u_step / 2, u_step)
+        return model.design_points(
+            atm, u_range, load_factor, [f"{sweep_case_name(u)}{case_name_suffix}" for u in u_range]
+        )
 
     def all_airfoils(self):
         return {

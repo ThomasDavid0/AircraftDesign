@@ -18,7 +18,7 @@ from acdesign.environment import avl_workspace
 from acdesign.performance.aero import WingAero
 from acdesign.types import FloatArrayT
 
-from .wing_panel import ControlSurface, WingPanel
+from .wing_panel import FINE, AVLPanelling, ControlSurface, WingPanel
 
 
 @dataclass
@@ -238,6 +238,7 @@ class Wing:
         atm: Atmosphere | None = None,
         u: float | None = None,
         workspace: Path | str | None = None,
+        panelling: AVLPanelling = FINE,
     ):
         """AVL surface lines; airfoil files go to workspace (AVL_WORKSPACE if None)."""
         odata = [""]
@@ -253,10 +254,10 @@ class Wing:
                 pstart,
                 component,
                 name=f"{self.name}_panel_{i}",
-                sspace=0.0 if i == 0 and len(self.panels) > 1 else 2.0,
                 atm=atm,
                 u=u,
                 workspace=workspace,
+                panelling=panelling,
             )
 
         return odata

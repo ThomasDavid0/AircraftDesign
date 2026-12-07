@@ -18,6 +18,26 @@ from acdesign.performance.drag import CLEAN, SurfaceCondition
 from acdesign.types import FloatArrayT
 
 
+@dataclass(frozen=True)
+class AVLPanelling:
+    """Vortices on each AVL surface: nchord chordwise and nspan spanwise, with
+    AVL's spacing parameters (1.0 cosine, 0.0 equal, 2.0 sine). A panel with
+    many sections (ribs, airfoil changes) gets at least two spanwise vortices
+    between each pair, as AVL needs some in every interval."""
+
+    nchord: int = 12
+    cspace: float = 1.0
+    nspan: int = 20
+    sspace: float = 1.0
+
+
+# FINE is the default for Aircraft.calculate_drag. COARSE has about a fifth of
+# the vortices: AVL runs about 12x faster, and MACE2's power moves by under 0.1%
+# (docs/plans/fast-performance.md)
+FINE = AVLPanelling()
+COARSE = AVLPanelling(nchord=6, nspan=8)
+
+
 @dataclass
 class ControlSurface:
     name: str
@@ -243,19 +263,22 @@ class WingPanel:
         shift: g.Point = None,
         component_id: int = 1,
         name: str | None = None,
-        sspace: float = 1.0,
         atm: Atmosphere | None = None,
         u: float | None = None,
         workspace: Path | str | None = None,
+        panelling: AVLPanelling = FINE,
     ):
-        """AVL SURFACE lines for this panel. Airfoil .dat files named by AFILE are
-        written to workspace (AVL_WORKSPACE if None), which must be the directory
-        AVL runs in."""
+        """AVL SURFACE lines for this panel, with the vortices panelling gives.
+        Airfoil .dat files named by AFILE are written to workspace
+        (AVL_WORKSPACE if None), which must be the directory AVL runs in."""
         shift = shift or g.P0()
         odata = []
 
         odata = [""]
-        odata += kwdict["SURFACE"](name, 12, 1.0, 20, 1.0)
+        nspan = max(panelling.nspan, 2 * (len(self.all_ribs) - 1))
+        odata += kwdict["SURFACE"](
+            name, panelling.nchord, panelling.cspace, nspan, panelling.sspace
+        )
 
         if component_id is not None:
             odata += kwdict["COMPONENT"](component_id)
