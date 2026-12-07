@@ -6,21 +6,40 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    from pathlib import Path
-
     import marimo as mo
     import pandas as pd
     import plotly.graph_objects as go
 
-    return Path, go, pd
+    return go, mo, pd
 
 
 @app.cell
-def _(Path, pd):
-    # Load the CSV files
-    results_sl = pd.read_csv(Path("examples/solar_plane/mace0/airspeed_sweep_sl.csv"))
-    results_9000 = pd.read_csv(Path("examples/solar_plane/mace0/airspeed_sweep_9000.csv"))
+def _(mo, pd):
+    # Sweeps written by mace0.py. cd and power are the likely values, *_low and
+    # *_high the range from the drag items' and surface conditions' uncertainties.
+    results_sl = pd.read_csv(mo.notebook_dir() / "airspeed_sweep_sl.csv")
+    results_9000 = pd.read_csv(mo.notebook_dir() / "airspeed_sweep_9000.csv")
     return results_9000, results_sl
+
+
+@app.cell
+def _(go):
+    COLOURS = {"Sea Level": "#257de0", "9000 m": "#f47230"}
+
+    def add_band(fig, x, likely, low, high, name):
+        """A likely line with a shaded low-high band behind it."""
+        colour = COLOURS[name]
+        fill = "rgba({},{},{},0.18)".format(*(int(colour[i : i + 2], 16) for i in (1, 3, 5)))
+        fig.add_trace(go.Scatter(x=x, y=high, mode="lines", line=dict(width=0), showlegend=False,
+                                 legendgroup=name, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=x, y=low, mode="lines", line=dict(width=0), fill="tonexty",
+                                 fillcolor=fill, legendgroup=name, name=f"{name}, low-high",
+                                 hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=x, y=likely, mode="lines+markers", line=dict(color=colour),
+                                 legendgroup=name, name=f"{name}, likely"))
+        return fig
+
+    return (add_band,)
 
 
 @app.cell
@@ -30,25 +49,11 @@ def _(results_sl):
 
 
 @app.cell
-def _(go, results_9000, results_sl):
-    # L/D vs Airspeed plot
+def _(add_band, go, results_9000, results_sl):
+    # L/D vs Airspeed plot: high drag gives the low L/D
     fig_ld = go.Figure()
-    fig_ld.add_trace(
-        go.Scatter(
-            x=results_sl.u,
-            y=results_sl.cl / results_sl.cd,
-            mode="lines+markers",
-            name="Sea Level",
-        )
-    )
-    fig_ld.add_trace(
-        go.Scatter(
-            x=results_9000.u,
-            y=results_9000.cl / results_9000.cd,
-            mode="lines+markers",
-            name="9000 m",
-        )
-    )
+    for _name, _r in (("Sea Level", results_sl), ("9000 m", results_9000)):
+        add_band(fig_ld, _r.u, _r.cl / _r.cd, _r.cl / _r.cd_high, _r.cl / _r.cd_low, _name)
     fig_ld.update_layout(
         template="plotly_white",
         title="MACE0 L/D vs Airspeed",
@@ -60,14 +65,12 @@ def _(go, results_9000, results_sl):
 
 
 @app.cell
-def _(go, results_9000, results_sl):
+def _(add_band, go, mo, results_9000, results_sl):
     import sys
-    from acdesign.airfoils import Airfoil
-    from acdesign.solar_wing import SolarWing
     from acdesign.atmosphere import Atmosphere
 
     # Import main_wing and aircraft from mace0 module
-    sys.path.insert(0, "examples/solar_plane/mace0")
+    sys.path.insert(0, str(mo.notebook_dir()))
     from mace0 import main_wing, aircraft
 
     # Calculate airspeed for Cl = 0.6 at both altitudes
@@ -84,22 +87,8 @@ def _(go, results_9000, results_sl):
     u_9000_cl06 = (2 * aircraft.mass.m[0] * g / (atm_9000.rho * aircraft.S * target_cl)) ** 0.5
 
     fig_power = go.Figure()
-    fig_power.add_trace(
-        go.Scatter(
-            x=results_sl.u,
-            y=results_sl.power,
-            mode="lines+markers",
-            name="Sea Level",
-        )
-    )
-    fig_power.add_trace(
-        go.Scatter(
-            x=results_9000.u,
-            y=results_9000.power,
-            mode="lines+markers",
-            name="9000 m",
-        )
-    )
+    for _name, _r in (("Sea Level", results_sl), ("9000 m", results_9000)):
+        add_band(fig_power, _r.u, _r.power, _r.power_low, _r.power_high, _name)
     fig_power.add_hline(
         y=main_wing.npanels * main_wing.cell_power,
         line_dash="dot",

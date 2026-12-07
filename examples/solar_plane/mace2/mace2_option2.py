@@ -11,17 +11,18 @@ from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import ControlSurface, WingPanel
 from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
-from acdesign.performance.aero import FuseAero
 from acdesign.performance.propeller import EmpiricalPropeller
 from acdesign.performance.propulsion import FactorMotor, PropulsionSystem
 from acdesign.solar_wing import SolarWing
+from mace2_drag import mace2_drag_items
 
 HERE = Path(__file__).parent
 # each option gets its own AVL workspace, so their outputs do not overwrite each other
 avl_workspace = HERE / "avl_workspace" / "option2"
 avl_workspace.mkdir(parents=True, exist_ok=True)
-wing_airfoil = Airfoil.local("SG6041")
-tail_airfoil = Airfoil.local("SD8020")
+# with their tripped polars, used where the surfaces are covered in cells
+wing_airfoil = Airfoil.local("SG6041")  # SG6041T
+tail_airfoil = Airfoil.local("SD8020", tripped="SD8020T2")
 
 main_wing = SolarWing.double_taper(
     name="main_wing",
@@ -76,17 +77,11 @@ aircraft = Aircraft(
         ),
         replace(tail, offset=g.Point(1.9, 0, 0)),
     ],
-    [
-        FuseAero.raymers_form_factor(length=1.9, diameter=0.1),
-        FuseAero.raymers_form_factor(length=1.9, diameter=0.1),
-        FuseAero.raymers_form_factor(length=1.1, diameter=0.16),
-    ],
+    mace2_drag_items(main_wing, hstab, fin, wing_airfoil, tail_airfoil),
     ref_wing=0,
     reference_point=g.PX(0.5),
     mass=g.Mass.point(11.0),
-    #          misc     sensors    antenna            # horns etc
-    cd0_offset=0.007
-    + (0.1 * 0.05 + 0.006 * 0.06 * 2 + 0.002 * 0.0005) / main_wing.wing.S,
+    # no flight calibration: the drag items and the tripped polars are the estimate
     propulsion=PropulsionSystem(
         propeller=EmpiricalPropeller(
             21 * 25.4 / 1000, 12 * 25.4 / 1000, 0.6

@@ -125,7 +125,7 @@ aircraft = Aircraft(
             ],
         ),
     ],
-    bodies=[],
+    drag_items=[],
     ref_wing=0,
     reference_point=g.PX(0.5),
     mass=g.Mass.point(5.0),

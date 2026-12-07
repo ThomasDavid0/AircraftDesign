@@ -129,25 +129,32 @@ def _(option1, option2):
 
 
 @app.cell
-def _(go, option1, option2):
-    # L/D vs Airspeed plot
+def _(go):
+    COLOURS = {"Option 1": "#257de0", "Option 2": "#f47230"}
+
+    def add_band(fig, x, likely, low, high, name, mode="lines"):
+        """A likely line with a shaded band from the drag items' and surface
+        conditions' low-high range behind it."""
+        colour = COLOURS[name]
+        fill = "rgba({},{},{},0.18)".format(*(int(colour[i : i + 2], 16) for i in (1, 3, 5)))
+        fig.add_trace(go.Scatter(x=x, y=high, mode="lines", line=dict(width=0), showlegend=False,
+                                 legendgroup=name, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=x, y=low, mode="lines", line=dict(width=0), fill="tonexty",
+                                 fillcolor=fill, legendgroup=name, name=f"{name}, low-high",
+                                 hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=x, y=likely, mode=mode, line=dict(color=colour),
+                                 legendgroup=name, name=f"{name}, likely"))
+        return fig
+
+    return (add_band,)
+
+
+@app.cell
+def _(add_band, go, option1, option2):
+    # L/D vs Airspeed plot: high drag gives the low L/D
     fig_ld = go.Figure()
-    fig_ld.add_trace(
-        go.Scatter(
-            x=option1.results.u,
-            y=option1.results.cl / option1.results.cd,
-            mode="lines",
-            name="Option 1",
-        )
-    )
-    fig_ld.add_trace(
-        go.Scatter(
-            x=option2.results.u,
-            y=option2.results.cl / option2.results.cd,
-            mode="lines",
-            name="Option 2",
-        )
-    )
+    for _name, _r in (("Option 1", option1.results), ("Option 2", option2.results)):
+        add_band(fig_ld, _r.u, _r.cl / _r.cd, _r.cl / _r.cd_high, _r.cl / _r.cd_low, _name)
     fig_ld.update_layout(
         template="plotly_white",
         xaxis_title="Airspeed (m/s)",
@@ -162,29 +169,15 @@ def _(go, option1, option2):
 
 
 @app.cell
-def _(go, option1, option2):
+def _(add_band, go, option1, option2):
 
 
     max_cl = 0.7
     g = 9.81
 
     fig_power = go.Figure()
-    fig_power.add_trace(
-        go.Scatter(
-            x=option1.results.u,
-            y=option1.results.power,
-            mode="lines+markers",
-            name="Option 1",
-        )
-    )
-    fig_power.add_trace(
-        go.Scatter(
-            x=option2.results.u,   
-            y=option2.results.power,
-            mode="lines+markers",
-            name="Option 2",
-        )
-    )
+    for _name, _r in (("Option 1", option1.results), ("Option 2", option2.results)):
+        add_band(fig_power, _r.u, _r.power, _r.power_low, _r.power_high, _name, "lines+markers")
     fig_power.add_hline(
         y=option1.npanels * 2.5,
         line_dash="dot",
