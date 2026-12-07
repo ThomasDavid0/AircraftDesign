@@ -1,7 +1,7 @@
 ---
 state: needs-decision
 code: branch
-next: "User: look over the propulsion model and decide how to treat the MACE0 efficiency gap (0.47 flown, 0.65 modelled)"
+next: "User: decide how to treat the MACE0 gap, rechecked with today's drag (0.47 flown, 0.65 modelled, installed factor 0.73): leave, calibrate or widen the band"
 updated: 2026-12-07
 where: "branch propulsion-model, worktree ~/source/worktrees/propulsion-model"
 ---
@@ -167,20 +167,47 @@ hardware is not known. That is what MACE0 and MACE2 use for now.
 At sea level and 10-24 m/s the model gives MACE0 an overall efficiency of about
 0.65 (prop 0.76 x motor 0.85). The powered flights gave about 0.47 against the
 drag model of the time (mace0_flight_test_m.py §10, local), and 0.52 is the
-bottom of the model's own range. So the flights say power is about 1.4x what the
-model predicts, and the MACE2 figures are probably optimistic too. Possible
-causes: slipstream drag on the wing and pod, two small motors and ESCs at part
-load (30-130 W each), and real props below APC's computed figures. Options:
+bottom of the model's own range.
+
+**Rerun with today's drag (2026-12-07).** The §10 energy balance,
+η = (D V + Ė) / P over the same 47 steady 8 s windows, with D from today's
+`mace0.py` sweep (tripped wing polar, drag items, no calibration). The windows
+were rebuilt from the local samples; with the old drag this gives 0.49 against the
+notebook's 0.475, close enough that the windowing matches. Only 0.5% of samples
+are above the sweep's cl (0.56), and extending the drag curve there changes
+nothing.
+
+| | Overall η | Measured / model power |
+| --- | ---: | ---: |
+| Flown, today's likely drag | 0.47 | |
+| Flown, today's drag low / high end | 0.43 / 0.51 | |
+| Model, same thrust (likely) | 0.65 | 1.37 |
+| Model, high-power end | 0.52 | 1.10 |
+
+Today's drag is up to 9% lower than the old model at 12-16 m/s but about the same
+above 20 m/s, where most of the energy went, so the flown efficiency is unchanged
+at 0.47. Measured power is 1.37x the model's likely power, and above even its
+high-power end. Fitted as one installed factor (model power / measured power,
+summed over the windows) it is 0.73; it is 0.66 or 0.79 with the drag at the ends
+of its range, and the per-window values scatter widely (interquartile range
+0.59-0.94). By speed, the flown η is about 0.2-0.35 at 11-14 m/s (light thrust,
+2-4 N, so the motors and ESCs run far below their design point), 0.45-0.55 at
+15-20 m/s and 0.6 at 21 m/s. That pattern points to part-load motor and ESC
+losses (I0, idle current) more than to the props, which the DC motor model would
+show once the motors are known. The MACE2 figures are probably optimistic too.
+Other possible causes: slipstream drag on the wing and pod, and real props below
+APC's computed figures. Options:
 
 1. Leave it, and say in the summary that the figures are optimistic (as now).
-2. Add an installed-efficiency calibration fitted to the MACE0 flights (about
-   0.72), kept apart from the prediction like the drag `FlightCalibration`, and
-   decide whether it applies to MACE2.
+2. Add an installed-efficiency calibration fitted to the MACE0 flights (0.73,
+   0.66-0.79 across the drag range), kept apart from the prediction like the drag
+   `FlightCalibration`, and decide whether it applies to MACE2.
 3. Set the low end of the propulsion range from the flights, so the band
    includes them.
 
-The real hardware (tasks/propulsion-hardware.md) and a rerun of the §10 energy
-balance with today's drag would narrow this down.
+The real hardware (tasks/propulsion-hardware.md) would narrow this down: with Kv,
+Rm and I0, the `DCMotor` model can be checked against the low-speed windows,
+where the gap is largest.
 
 ## Steps as planned
 
@@ -194,7 +221,8 @@ balance with today's drag would narrow this down.
 5. Tests: a table read back unchanged, the solver against a worked case, the motor
    against a datasheet point, and the out-of-range, unreachable-rpm and
    over-current flags.
-6. MACE0 check (not done: waits on the hardware): the model's overall η along
+6. MACE0 check: done with the preliminary model and today's drag (above: 0.65
+   modelled, 0.47 flown); to repeat with the real hardware. The model's overall η along
    the powered windows, against the 0.47 from the flights. The flight data stays local, and only the comparison numbers
    go in the repo, as now. It depends on the drag model, so it uses the drag that is
    on main at that point.
