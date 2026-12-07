@@ -12,13 +12,25 @@ import pandas as pd
 import xarray as xr
 from bs4 import BeautifulSoup
 from loguru import logger
-from functools import partial
+from scipy.interpolate import PchipInterpolator
 
 all_resources = files("acdesign.data")
 
 
 def getresource(name: str):
     return all_resources / name
+
+
+def _re_brackets(res: npt.NDArray, re: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
+    """For each re, clipped to the sorted table Re values res: the indices of the
+    tables either side (the same one on an exact match) and the weight on the
+    upper one, linear in log(Re)."""
+    _re = np.clip(re, res[0], res[-1])
+    i_hi = np.searchsorted(res, _re, side="left")
+    i_lo = np.where(res[i_hi] == _re, i_hi, i_hi - 1)
+    span = np.log(res[i_hi]) - np.log(res[i_lo])
+    w = np.divide(np.log(_re) - np.log(res[i_lo]), span, out=np.zeros_like(span), where=span > 0)
+    return i_lo, i_hi, w
 
 
 class LFTDRGParser:
@@ -57,7 +69,20 @@ class LFTDRGParser:
             pd.DataFrame(rows, columns=headings).astype("float").assign(re=re)
         )
 
-        return df.assign(pre_stall=LFTDRGParser.pre_stall(df.Cl.to_numpy()))
+        cl = df.Cl.to_numpy()
+        return df.assign(
+            pre_stall=LFTDRGParser.pre_stall(cl), to_clmax=LFTDRGParser.to_clmax(cl)
+        )
+
+    @staticmethod
+    def to_clmax(cl: npt.NDArray) -> npt.NDArray:
+        """The pre-stall points up to and including the peak Cl: the part of one
+        table (ordered by increasing alpha) where alpha, Cm and Cd are functions
+        of Cl. It leaves out the first falling point that pre_stall keeps."""
+        mask = LFTDRGParser.pre_stall(cl)
+        if mask.any():
+            mask &= np.arange(len(cl)) <= np.flatnonzero(mask)[np.argmax(cl[mask])]
+        return mask
 
     @staticmethod
     def drop_inconsistent_rows(df: pd.DataFrame, rtol: float = 0.5) -> pd.DataFrame:
@@ -103,12 +128,15 @@ class UIUCPolar:
         self.res = self.drag.re.unique()
 
         self.pslift = self.lift.loc[self.lift.pre_stall]
+        # Cl-keyed mappings stop at the peak Cl, where Cl stops being monotonic
+        lift_to_clmax = self.lift.loc[self.lift.to_clmax]
+        drag_to_clmax = self.drag.loc[self.drag.to_clmax]
 
-        self.cl_to_cd = UIUCPolar.create_mapping(self.drag, "Cl", "Cd", 4)
-        self.alpha_to_cl = UIUCPolar.create_mapping(self.pslift, "alpha", "Cl", 4)
-        self.cl_to_cm = UIUCPolar.create_mapping(self.pslift, "Cl", "Cm", 4)
-        self.alpha_to_cm = UIUCPolar.create_mapping(self.pslift, "alpha", "Cm", 4)
-        self.cl_to_alpha = UIUCPolar.create_mapping(self.pslift, "Cl", "alpha", 4)
+        self.cl_to_cd = UIUCPolar.create_mapping(drag_to_clmax, "Cl", "Cd")
+        self.alpha_to_cl = UIUCPolar.create_mapping(self.pslift, "alpha", "Cl")
+        self.cl_to_cm = UIUCPolar.create_mapping(lift_to_clmax, "Cl", "Cm")
+        self.alpha_to_cm = UIUCPolar.create_mapping(self.pslift, "alpha", "Cm")
+        self.cl_to_alpha = UIUCPolar.create_mapping(lift_to_clmax, "Cl", "alpha")
 
     @staticmethod
     def merge_repeat_runs(df: pd.DataFrame, rtol: float = 0.05) -> pd.DataFrame:
@@ -125,84 +153,97 @@ class UIUCPolar:
         nominal = {re: float(np.mean(g)) for g in groups for re in g}
         return df.assign(re=df.re.map(nominal))
 
-    def alpha_zero_lift(self, re: npt.ArrayLike):
-        res = self.apply(re, np.zeros_like(re), mode="cl", mapping="oto")
+    def linear_approximation(
+        self, re: npt.ArrayLike, cl_range: tuple[float, float] = (-0.3, 0.5)
+    ) -> tuple[npt.NDArray, npt.NDArray]:
+        """Zero-lift alpha (degrees) and lift slope (per degree) at each re.
 
-        return res.alpha.to_numpy()
-
-    def dclda_cl0(self, re: npt.ArrayLike, cl1: float=0.25):
-        results = self.apply(re, np.zeros_like(re), mode="cl", mapping="oto")
-        results_offset = self.apply(re, np.full_like(re, cl1), mode="cl", mapping="oto")
-
-        return cl1 / (results_offset.alpha - results.alpha).to_numpy()
-
-    def linear_approximation(self, re: npt.ArrayLike, cl1: float=0.5):
-        alpha0 = self.alpha_zero_lift(re)
-        dclda = self.dclda_cl0(re, cl1)
-
-        return alpha0, dclda
+        Each lift table gets a least-squares line through its pre-stall points
+        with Cl in cl_range; the results are interpolated linearly in log(Re)
+        between tables, with re clipped to them. The default range is the
+        attached, roughly linear part of the SG6041 and SD8020 data, about seven
+        points per table: a narrower one follows the scatter of a few points.
+        Raises if a table the result needs does not reach both ends of
+        cl_range.
+        """
+        lo, hi = cl_range
+        res, lines = [], []
+        for table_re, grp in self.pslift.groupby("re"):
+            pts = grp.loc[(grp.Cl >= lo) & (grp.Cl <= hi)]
+            covered = len(pts) >= 2 and grp.Cl.min() <= lo and grp.Cl.max() >= hi
+            slope, intercept = np.polyfit(pts.alpha, pts.Cl, 1) if covered else (np.nan, np.nan)
+            res.append(table_re)
+            lines.append((-intercept / slope, slope))
+        res, lines = np.array(res), np.array(lines)
+        re = np.atleast_1d(re).astype(float)
+        i_lo, i_hi, w = _re_brackets(res, re)
+        out = np.where(
+            (w > 0)[:, None], (1 - w[:, None]) * lines[i_lo] + w[:, None] * lines[i_hi], lines[i_lo]
+        )
+        if np.isnan(out).any():
+            bad = np.isnan(out).any(axis=1)
+            raise ValueError(
+                f"{self.name}: the lift data do not cover Cl {lo} to {hi} at Re "
+                f"{np.unique(np.concatenate([res[i_lo[bad]], res[i_hi[bad]]])).round()}"
+            )
+        return out[:, 0], out[:, 1]
 
     @staticmethod
-    def create_mapping(df: pd.DataFrame, source_col: str, target_col: str, degree=4):
-        gb = df.groupby("re")
-        polys = {
-            re: partial(
-                np.polyval, np.polyfit(grp[source_col], grp[target_col], deg=degree)
-            )
-            for re, grp in gb
-            if len(grp) > degree
-        }
-        if not polys:
-            raise ValueError(f"No Re table has more than {degree} points to fit")
-        res = np.array(sorted(polys))
-        # measured range of the input at each fitted Re
-        input_min = np.array([gb.get_group(re)[source_col].min() for re in res])
-        input_max = np.array([gb.get_group(re)[source_col].max() for re in res])
+    def create_mapping(df: pd.DataFrame, source_col: str, target_col: str):
+        """Mappings from source_col to target_col built from the measured tables.
 
-        def grid_mapping(
-            re, input, coords: dict[str, npt.ArrayLike] | None = None
-        ) -> xr.DataArray:
-            """
-            This will create a grid, x re, y input, z output
-            if re and input are 2d arrays, the first column is the re or input value,
-            the subseqsequent columns are values to tag onto the output array"""
+        Each Re table is interpolated with a PCHIP curve through its points
+        (repeated source values averaged), which follows the data and does not
+        overshoot between points. Between tables the result is interpolated
+        linearly in log(Re). Re outside the tables is clipped to them (in_range
+        says so); a source value outside the measured range of a table the
+        result needs gives NaN.
+        """
+        curves = {}
+        for re, grp in df.groupby("re"):
+            table = grp.groupby(source_col)[target_col].mean()
+            if len(table) >= 2:
+                curves[re] = PchipInterpolator(
+                    table.index.to_numpy(), table.to_numpy(), extrapolate=False
+                )
+        if not curves:
+            raise ValueError(f"No Re table has two {source_col} points to interpolate")
+        res = np.array(sorted(curves))
+        # measured range of the input at each Re table
+        input_min = np.array([curves[re].x[0] for re in res])
+        input_max = np.array([curves[re].x[-1] for re in res])
 
-            coords = coords if coords else {source_col: input, "re": re}
-            coords = {k: np.atleast_1d(v) for k, v in coords.items()}
-
-            re = np.atleast_1d(re)
-            _re = np.clip(re, res.min(), res.max())  # the res we want to get cd at
-            parm = np.atleast_1d(input)
-
-            outputs = np.array(
-                [polys[rei](parm) for rei in res]
-            )  # the cds for each available poly
-
-            results = np.array(
-                [np.interp(_re, res, _outputs) for _outputs in outputs.T]
-            )  # interpolate between the polys
-            return xr.DataArray(
-                np.atleast_2d(results),
-                dims=list(coords.keys()),
-                coords=coords,
-            ).T
-
-        def one_to_one_mapping(re: npt.NDArray, input: npt.NDArray) -> npt.NDArray:
-            re = np.atleast_1d(re)
-            input = np.atleast_1d(input)
+        def one_to_one_mapping(re: npt.ArrayLike, input: npt.ArrayLike) -> npt.NDArray:
+            """target at each (re, input) pair."""
+            re = np.atleast_1d(re).astype(float)
+            input = np.atleast_1d(input).astype(float)
             assert np.ndim(re) == 1, "re must be 1d array or scalar"
             assert np.ndim(input) == 1, "input must be 1d array or scalar"
             assert len(re) == len(input), "re and input must be same length"
 
-            _re = np.clip(re, res.min(), res.max())
-            outputs = np.array(
-                [polys[rei](input) for rei in res]
-            )  # the outputs for each available poly
-            results = np.array(
-                [np.interp(rei, res, _outputs) for (rei, _outputs) in zip(_re, outputs.T)]
-            )  # interpolate between the polys
+            i_lo, i_hi, w = _re_brackets(res, re)
+            v_lo, v_hi = np.full(len(re), np.nan), np.full(len(re), np.nan)
+            for i, r in enumerate(res):
+                for v, idx in ((v_lo, i_lo), (v_hi, i_hi)):
+                    if (sel := idx == i).any():
+                        v[sel] = curves[r](input[sel])
+            # on an exact match (w 0) only that table counts
+            return np.where(w > 0, (1 - w) * v_lo + w * v_hi, v_lo)
 
-            return results.reshape(re.shape)
+        def grid_mapping(
+            re, input, coords: dict[str, npt.ArrayLike] | None = None
+        ) -> xr.DataArray:
+            """target on the grid of re x input, as a DataArray with dims
+            (re, source_col)."""
+            coords = coords if coords else {source_col: input, "re": re}
+            coords = {k: np.atleast_1d(v) for k, v in coords.items()}
+            re = np.atleast_1d(re).astype(float)
+            parm = np.atleast_1d(input).astype(float)
+            if re.ndim != 1 or parm.ndim != 1:
+                raise ValueError("grid mapping needs 1d re and input")
+            _parm, _re = np.meshgrid(parm, re, indexing="ij")
+            results = one_to_one_mapping(_re.ravel(), _parm.ravel()).reshape(_parm.shape)
+            return xr.DataArray(results, dims=list(coords.keys()), coords=coords).T
 
         def in_range(
             re: npt.ArrayLike, input: npt.ArrayLike
@@ -210,16 +251,13 @@ class UIUCPolar:
             """Where the mappings above are interpolating measured data, as
             (re_below, re_above, input_in_range) boolean arrays.
 
-            re_below and re_above are True where re is outside the fitted Re
-            tables (the mappings clip it). input_in_range is False where input is
-            outside the measured range of any Re table the result is interpolated
-            from (the polynomial extrapolates), using the clipped re."""
+            re_below and re_above are True where re is outside the Re tables (the
+            mappings clip it). input_in_range is False where input is outside the
+            measured range of any Re table the result is interpolated from (the
+            mappings return NaN there), using the clipped re."""
             re = np.atleast_1d(re).astype(float)
             input = np.atleast_1d(input)
-            _re = np.clip(re, res[0], res[-1])
-            # the Re tables either side of each re (the same one on an exact match)
-            i_hi = np.searchsorted(res, _re, side="left")
-            i_lo = np.where(res[i_hi] == _re, i_hi, i_hi - 1)
+            i_lo, i_hi, _ = _re_brackets(res, re)
             lo = np.maximum(input_min[i_lo], input_min[i_hi])
             hi = np.minimum(input_max[i_lo], input_max[i_hi])
             return re < res[0], re > res[-1], (input >= lo) & (input <= hi)
@@ -236,9 +274,12 @@ class UIUCPolar:
         return self.lift.re.max()
 
     def clmax(self, re: npt.ArrayLike) -> npt.NDArray:
-        """Maximum measured Cl, interpolated linearly in Re (clipped to the data)."""
+        """Maximum measured Cl, interpolated linearly in log(Re) (clipped to the
+        data)."""
         peak = self.lift.groupby("re").Cl.max()
-        return np.interp(np.atleast_1d(re), peak.index.to_numpy(), peak.to_numpy())
+        return np.interp(
+            np.log(np.atleast_1d(re).astype(float)), np.log(peak.index.to_numpy()), peak.to_numpy()
+        )
 
     def apply(
         self,

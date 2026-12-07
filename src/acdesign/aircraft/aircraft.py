@@ -149,7 +149,9 @@ class Aircraft:
         Also adds re_in_range, cl_in_range and valid (False where any polar used
         for the strip had its Re clipped, or its Cl outside the measured data),
         re_below_range (Re clipped up to the lowest table of any polar used), and
-        clmax, the blended maximum measured Cl at the strip's Re.
+        clmax, the blended maximum measured Cl at the strip's Re. alpha_2d, Cm
+        and Cd are NaN where cl_in_range is False: the polars are not
+        extrapolated.
         """
         surfaces = self.avl_surfaces()
         n_surfaces = strips.surface_id.max() + 1
@@ -181,8 +183,13 @@ class Aircraft:
                         f"Airfoil {airfoil.name} on {name} has no polar, cannot calculate profile drag"
                     )
                 polar = section_polar.apply(sdf.re.to_numpy(), sdf.cl.to_numpy(), "cl", "oto")
-                coeffs += weights[:, [j]] * polar.loc[:, ["alpha", "Cm", "Cd"]].to_numpy()
                 used = weights[:, j] > 0
+                # NaN outside the polar data counts only where this airfoil is used
+                coeffs += np.where(
+                    used[:, None],
+                    weights[:, [j]] * polar.loc[:, ["alpha", "Cm", "Cd"]].to_numpy(),
+                    0.0,
+                )
                 re_in_range &= ~used | polar.re_in_range.to_numpy()
                 re_below_range |= used & polar.re_below_range.to_numpy()
                 cl_in_range &= ~used | polar.in_data_range.to_numpy()
@@ -343,20 +350,24 @@ class Aircraft:
           surface condition's profile drag, each item and the calibration from
           their likely values, combined root-sum-square (see combine_ranges).
           Induced drag is taken as exact.
+
+        A strip whose Cl is outside its polars' data has Cd NaN, and so do the
+        profile drag and every total that includes it: such a point has no
+        profile drag prediction (valid is False in calculate_drag).
         """
         out = {}
         deviations = []
         profile = strips.Cd * strips.Area / self.S
         for surface, part in profile.groupby(strips.surface_condition, sort=True):
-            likely = part.sum()
+            likely = part.sum(skipna=False)
             out[f"profile_cd_{surface}"] = likely
             deviations.append(
                 (
-                    (part * (1 - strips.profile_low[part.index])).sum(),
-                    (part * (strips.profile_high[part.index] - 1)).sum(),
+                    (part * (1 - strips.profile_low[part.index])).sum(skipna=False),
+                    (part * (strips.profile_high[part.index] - 1)).sum(skipna=False),
                 )
             )
-        profile_cd = profile.sum()
+        profile_cd = profile.sum(skipna=False)
         induced_cd = (strips.cd * strips.Area).sum() / self.S
 
         items = self.drag_items_table(atm, u, alpha)

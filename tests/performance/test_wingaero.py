@@ -38,9 +38,12 @@ def test_call(wing: WingAero, op: OperatingPoint):
 
 def test_v_min_drag(wing: WingAero, op: OperatingPoint):
     vmin = wing.minimize(lambda row: row.drag, op.atm, np.array([10, 12]) * 9.81)
-    assert vmin.fs_v.iloc[0] == approx(17.84, rel=0.01)
+    # the minimum of a fine sweep (the value comes from the CLARKYB polar)
+    v = np.linspace(12, 25, 261)
+    sweep = wing(op.atm, v, np.full_like(v, 10 * 9.81), mode="oto")
+    assert vmin.fs_v.iloc[0] == approx(v[np.nanargmin(sweep.drag)], abs=0.1)
     # minimum drag speed scales with sqrt(lift)
-    assert vmin.fs_v.iloc[1] == approx(17.84 * np.sqrt(1.2), rel=0.01)
+    assert vmin.fs_v.iloc[1] == approx(vmin.fs_v.iloc[0] * np.sqrt(1.2), rel=0.01)
 
 
 

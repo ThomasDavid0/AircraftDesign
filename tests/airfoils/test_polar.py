@@ -47,27 +47,68 @@ def test_read_all():
         res = lftp.read_all()
     
     assert isinstance(res, pd.DataFrame)
-    assert np.all(res.columns == ["alpha", "Cl", "Cm", "re", "pre_stall"])
+    assert np.all(res.columns == ["alpha", "Cl", "Cm", "re", "pre_stall", "to_clmax"])
 
 
 @fixture
 def s1223():
     return UIUCPolar.local("S1223")
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="degree 4 polyfit is ~5% off the S1223 data, see performance_pipeline_review.md 2.3",
-)
-def test_alpha_to_cl(s1223):
-    assert s1223.alpha_to_cl.grid(122600, 1.53).values.item() == approx(
-        s1223.lift.loc[
-            np.logical_and(s1223.lift.alpha==1.53, s1223.lift.re==122600), :
-        ].Cl.item(),
-        1e-2
-    )
-    assert s1223.alpha_to_cl.grid(122600, np.mean([1.53, 2.57])).values.item() == approx(np.mean([1.204,1.297]), 1e-5)
+def test_mappings_reproduce_the_measured_points():
+    sg6041 = UIUCPolar.local("SG6041")
+    drag = sg6041.drag.loc[sg6041.drag.to_clmax]
+    np.testing.assert_allclose(sg6041.cl_to_cd.oto(drag.re, drag.Cl), drag.Cd, rtol=1e-12)
+    lift = sg6041.pslift
+    np.testing.assert_allclose(sg6041.alpha_to_cl.oto(lift.re, lift.alpha), lift.Cl, rtol=1e-12)
 
-    assert not np.isnan(s1223.alpha_to_cl.grid([6e9, 1.53]))[0]
+
+def test_interpolation_between_points_stays_between_them():
+    # PCHIP does not overshoot: between two measured points the result lies
+    # between their values, unlike the old degree-4 fit
+    sg6041 = UIUCPolar.local("SG6041")
+    table = sg6041.drag.loc[sg6041.drag.to_clmax & (sg6041.drag.re == sg6041.drag.re.min())]
+    cl, cd = table.Cl.to_numpy(), table.Cd.to_numpy()
+    mid = (cl[:-1] + cl[1:]) / 2
+    res = sg6041.cl_to_cd.oto(np.full_like(mid, table.re.iloc[0]), mid)
+    assert np.all(res >= np.minimum(cd[:-1], cd[1:]) - 1e-12)
+    assert np.all(res <= np.maximum(cd[:-1], cd[1:]) + 1e-12)
+
+
+def test_re_interpolation_is_linear_in_log_re():
+    sg6041 = UIUCPolar.local("SG6041")
+    res = np.sort(sg6041.drag.re.unique())[:2]
+    cds = sg6041.cl_to_cd.oto(res, [0.5, 0.5])
+    mid = np.sqrt(res[0] * res[1])  # halfway in log(Re)
+    assert sg6041.cl_to_cd.oto(mid, 0.5)[0] == approx(cds.mean(), rel=1e-12)
+
+
+def test_outside_the_data_is_nan_and_re_is_clipped():
+    sg6041 = UIUCPolar.local("SG6041")  # drag data stops at Cl 1.14 at Re 1e5
+    assert np.isnan(sg6041.cl_to_cd.oto(1e5, 1.3)[0])
+    assert np.isnan(sg6041.cl_to_cd.oto(1.25e5, 1.15)[0])  # blends the 1e5 table
+    assert not np.isnan(sg6041.cl_to_cd.oto(1.5e5, 1.15)[0])  # exactly on a table
+    assert sg6041.cl_to_cd.oto(5e4, 0.5)[0] == sg6041.cl_to_cd.oto(sg6041.drag.re.min(), 0.5)[0]
+    res = sg6041.apply(np.array([2e5]), np.array([1.3]), "cl", "oto")
+    assert np.isnan(res.Cd.item()) and not res.valid.item()
+
+
+def test_linear_approximation_is_a_line_through_the_data(s1223):
+    sg6041 = UIUCPolar.local("SG6041")
+    alpha0, dclda = sg6041.linear_approximation(np.array([1e5, 3e5]))
+    assert np.all((alpha0 < 0) & (alpha0 > -5))
+    assert np.all((np.degrees(dclda) > 4) & (np.degrees(dclda) < 9))
+    # a line through several points: CLAF near thin-airfoil theory at every
+    # table, not the scatter of two points
+    for polar in (sg6041, UIUCPolar.local("SG6041T")):
+        res = np.sort(polar.pslift.re.unique())
+        claf = np.degrees(polar.linear_approximation(res)[1]) / (2 * np.pi)
+        assert np.all((claf > 0.85) & (claf < 1.2))
+    # the S1223 lift data at Re 61k start at Cl 0.04
+    with pytest.raises(ValueError, match="do not cover Cl 0"):
+        s1223.linear_approximation(61000, cl_range=(0.0, 0.5))
+    s1223.linear_approximation(2e5, cl_range=(0.0, 0.5))  # the higher-Re tables do
+    with pytest.raises(ValueError, match="do not cover Cl -0.3"):
+        s1223.linear_approximation(2e5)
 
 
 def test_lookup(s1223):
