@@ -12,7 +12,7 @@ from acdesign.aircraft.wing_panel import ControlSurface, WingPanel
 from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
 from acdesign.performance.drag import BODY_SOURCE, DragItem
-from acdesign.performance.propeller import EmpiricalPropeller
+from acdesign.performance.propeller import INCH, MomentumPropeller
 from acdesign.performance.propulsion import FactorMotor, PropulsionSystem
 from acdesign.solar_wing import SolarWing
 
@@ -103,11 +103,12 @@ aircraft = Aircraft(
     mass=g.Mass.point(4.5),
     # No flight calibration: with the tripped wing polar the a-priori build-up
     # matches the September 2026 glides (docs/mace0_flight_test_review.md)
+    # Preliminary-design propulsion until the props and motors are confirmed
+    # (docs/tasks/propulsion-hardware.md): two 12x6 props, momentum model, and a
+    # placeholder motor efficiency of 0.80-0.88
     propulsion=PropulsionSystem(
-        propeller=EmpiricalPropeller(
-            12 * 25.4 / 1000, 6 * 25.4 / 1000, 0.6
-        ),  # a 60% efficient 12x6 propeller
-        motor=FactorMotor(0.85),
+        propeller=MomentumPropeller(12 * INCH, 6 * INCH),
+        motor=FactorMotor(0.85, factor_range=(0.80, 0.85, 0.88)),
         n=2,
     ),
 )

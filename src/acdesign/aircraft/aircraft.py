@@ -445,16 +445,19 @@ class Aircraft:
         case_name: str | None = None,
         avl_workspace: Path | str | None = None,
     ):
-        """calculate_drag plus the electrical power needed for level flight at
-        the likely drag (power) and at the ends of its range (power_low, power_high)."""
+        """calculate_drag plus the electrical power needed for level flight.
+
+        power is at the likely drag and propulsion. power_low and power_high
+        combine the drag range (power_drag_low/high) and the propulsion range
+        (power_prop_low/high) root-sum-square; see PropulsionSystem.power_band.
+        The likely rpm, efficiencies, current and propulsion_feasible come too."""
         if self.propulsion is None:
             raise ValueError(f"{self.name} has no propulsion system, cannot calculate power")
         drag_df = self.calculate_drag(atm, u, load_factor, case_name, avl_workspace)
         q_s = 0.5 * atm.rho * u**2 * self.S
-        power = {
-            name: float(np.squeeze(self.propulsion(atm, u, q_s * drag_df[cd])))
-            for name, cd in (("power", "cd"), ("power_low", "cd_low"), ("power_high", "cd_high"))
-        }
+        power = self.propulsion.power_band(
+            atm, u, q_s * drag_df["cd"], q_s * drag_df["cd_low"], q_s * drag_df["cd_high"]
+        )
         return dict(**drag_df, **power)
 
     def airspeed_sweep(

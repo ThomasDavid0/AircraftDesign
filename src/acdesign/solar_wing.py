@@ -345,6 +345,7 @@ def assess_solar_performance(
     climb_height: float = 2000,
     climb_time: float = 15 * 60,
     climb_speed: float | None = None,
+    propulsion_end: str = "likely",
 ):
     """Print mission numbers from an airspeed sweep and return them in a dict.
 
@@ -360,8 +361,10 @@ def assess_solar_performance(
     The climb gains climb_height (m) in climb_time (s) with no sun, at
     climb_speed (m/s; the minimum-power speed of the sweep if None). Its power
     comes from aircraft.propulsion with thrust = drag + m*g*climb_rate/u, so
-    propeller and motor losses apply. Drag is the level-flight drag from the
-    sweep at altitude.
+    propeller and motor losses apply, at propulsion_end ("likely", "low" or
+    "high" power). Drag is the level-flight drag from the sweep at altitude.
+    The climb's rpm, prop and motor efficiency and whether the propulsion can
+    deliver it (climb_feasible) are returned too.
     """
     wing = aircraft.wing[0]
     print(
@@ -437,7 +440,14 @@ def assess_solar_performance(
     climb_rate = climb_height / climb_time
     drag = 0.5 * atm.rho * u_climb**2 * aircraft.S * np.interp(u_climb, results.u, results.cd)
     thrust = drag + aircraft.mass.m[0] * G * climb_rate / u_climb
-    climb_power = float(np.squeeze(aircraft.propulsion(atm, u_climb, thrust)))
+    climb_op = aircraft.propulsion.operate(atm, u_climb, thrust, propulsion_end).iloc[0]
+    climb_power = float(climb_op.power)
+    if not climb_op.feasible:
+        print(
+            f"The propulsion can't deliver the climb: prop in range {bool(climb_op.prop_in_range)}, "
+            f"motor ok {bool(climb_op.motor_ok)} ({climb_op.rpm:.0f} rpm, {climb_op.current:.1f} A, "
+            f"{climb_op.voltage:.1f} V)"
+        )
     climb_capacity = climb_power * climb_time / (battery_cells * CELL_VOLTAGE * 3600)
     print(
         f"Climb {climb_height:.0f} m in {climb_time / 60:.0f} min at {u_climb:.1f} m/s "
@@ -452,6 +462,10 @@ def assess_solar_performance(
         solar_power=solar_power,
         climb_speed=u_climb,
         climb_power=climb_power,
+        climb_rpm=float(climb_op.rpm),
+        climb_eta_prop=float(climb_op.eta_prop),
+        climb_eta_motor=float(climb_op.eta_motor),
+        climb_feasible=bool(climb_op.feasible),
         climb_capacity=climb_capacity,
         cruise_capacity=cruise_capacity,
         endurance_no_sun={},

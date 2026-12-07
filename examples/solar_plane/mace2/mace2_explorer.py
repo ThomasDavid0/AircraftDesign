@@ -82,7 +82,7 @@ def _(md, mo, preset):
             "u_step": _s("u_step", 0.5, 3.0, 0.5, "Sweep step (m/s)"),
             "prop_diameter_in": _s("prop_diameter_in", 10.0, 26.0, 1.0, "Propeller diameter (in)"),
             "prop_pitch_in": _s("prop_pitch_in", 6.0, 16.0, 1.0, "Propeller pitch (in)"),
-            "prop_efficiency": _s("prop_efficiency", 0.4, 0.85, 0.01, "Propeller efficiency"),
+            "prop_profile_efficiency": _s("prop_profile_efficiency", 0.6, 0.9, 0.01, "Prop profile efficiency (momentum model)"),
             "motor_efficiency": _s("motor_efficiency", 0.6, 0.95, 0.01, "Motor efficiency"),
             "battery_cells": _s("battery_cells", 3, 14, 1, "Battery cells in series"),
             "battery_capacity": _s("battery_capacity", 5.0, 30.0, 0.1, "Battery capacity (Ah)"),
@@ -95,7 +95,7 @@ def _(md, mo, preset):
         "Wing ⟳": ["nrows_inner", "nrows_outer", "ncols_root", "ncols_tip", "flap_w", "aileron_w"],
         "Tail & body ⟳": ["hstab_nrows", "hstab_ncols", "elevator_w", "tail_arm", "fin_height", "fin_chord", "pod_length", "pod_diameter", "boom_diameter"],
         "Mass & sweep ⟳": ["mass", "altitude", "u_min", "u_max", "u_step"],
-        "Propulsion": ["prop_diameter_in", "prop_pitch_in", "prop_efficiency", "motor_efficiency"],
+        "Propulsion": ["prop_diameter_in", "prop_pitch_in", "prop_profile_efficiency", "motor_efficiency"],
         "Battery & mission": ["battery_cells", "battery_capacity", "cell_power", "climb_height", "climb_time_min"],
     }
     control_panel = mo.ui.tabs({k: mo.vstack([controls[f] for f in v]) for k, v in _groups.items()})

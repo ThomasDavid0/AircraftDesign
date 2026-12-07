@@ -6,7 +6,7 @@ from pytest import approx
 
 from acdesign.aircraft import Aircraft, Wing, WingPanel, Wings
 from acdesign.atmosphere import Atmosphere
-from acdesign.performance.propeller import EmpiricalPropeller
+from acdesign.performance.propeller import ConstantPropeller
 from acdesign.performance.propulsion import FactorMotor, PropulsionSystem
 from acdesign.solar_wing import CELL_VOLTAGE, G, assess_solar_performance
 
@@ -26,7 +26,7 @@ def aircraft():
         pitch_control=None,
         yaw_control=None,
         propulsion=PropulsionSystem(
-            EmpiricalPropeller(0.4, 0.25, PROP_EFF), FactorMotor(MOTOR_EFF, max_rpm=1e6)
+            ConstantPropeller(PROP_EFF, 3000), FactorMotor(MOTOR_EFF)
         ),
     )
 

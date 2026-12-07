@@ -7,8 +7,8 @@
 name = "Performance pipeline fixes"
 issue = 2
 status = "Now"
-next = "Agent: build the propulsion model with placeholder hardware; user: confirm the real props and motors"
-where = "main; propulsion proposal on branch propulsion-model"
+next = "User: look over the propulsion model (branch propulsion-model) and decide how to treat the MACE0 efficiency gap; confirm the real props and motors"
+where = "main; propulsion model on branch propulsion-model"
 items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "plans/propulsion-model", "tasks/propulsion-hardware"]
 
 [[stream]]

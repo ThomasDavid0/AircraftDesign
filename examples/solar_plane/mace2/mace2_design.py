@@ -31,7 +31,7 @@ from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import ControlSurface, WingPanel
 from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
-from acdesign.performance.propeller import EmpiricalPropeller
+from acdesign.performance.propeller import MomentumPropeller, TablePropeller
 from acdesign.performance.propulsion import FactorMotor, PropulsionSystem
 from acdesign.solar_wing import SolarWing, assess_solar_performance
 from mace2_drag import mace2_drag_items
@@ -44,7 +44,8 @@ INCH = 25.4 / 1000
 MISSION_FIELDS = {
     "prop_diameter_in",
     "prop_pitch_in",
-    "prop_efficiency",
+    "prop_table",
+    "prop_profile_efficiency",
     "motor_efficiency",
     "battery_cells",
     "battery_capacity",
@@ -86,7 +87,11 @@ class Mace2Design:
     # applied to the sweep afterwards (MISSION_FIELDS)
     prop_diameter_in: float = 16.0
     prop_pitch_in: float = 10.0
-    prop_efficiency: float = 0.6
+    # "" for the preliminary-design MomentumPropeller, or an APC table name
+    # such as "16x10E" for a TablePropeller (diameter from the name)
+    prop_table: str = ""
+    prop_profile_efficiency: float = 0.80  # MomentumPropeller k, likely value
+    # motor and ESC together; the hardware is not chosen yet (placeholder)
     motor_efficiency: float = 0.85
     battery_cells: int = 6
     battery_capacity: float = 17.4  # Ah
@@ -241,14 +246,28 @@ def build(d: Mace2Design) -> Mace2:
     return Mace2(d, aircraft, main_wing, hstab, fin)
 
 
+# Bands as fractions of the likely value. The prop's are the defaults of
+# MomentumPropeller (0.68, 0.80, 0.84); the motor's, 0.80-0.88 around 0.85, is
+# a placeholder until the motor is chosen (docs/plans/propulsion-model.md).
+PROP_BAND = (0.85, 1.0, 1.05)
+MOTOR_BAND = (0.80 / 0.85, 1.0, 0.88 / 0.85)
+
+
 def propulsion(d: Mace2Design) -> PropulsionSystem:
-    return PropulsionSystem(
-        propeller=EmpiricalPropeller(
-            d.prop_diameter_in * INCH, d.prop_pitch_in * INCH, d.prop_efficiency
-        ),
-        motor=FactorMotor(d.motor_efficiency),
-        n=1,
-    )
+    """The preliminary-design propulsion (momentum prop, fixed motor
+    efficiency) unless d.prop_table names an APC table."""
+    if d.prop_table:
+        prop = TablePropeller.load(d.prop_table)
+    else:
+        k = d.prop_profile_efficiency
+        prop = MomentumPropeller(
+            d.prop_diameter_in * INCH,
+            d.prop_pitch_in * INCH,
+            profile_efficiency=tuple(min(k * f, 0.95) for f in PROP_BAND),
+        )
+    e = d.motor_efficiency
+    motor = FactorMotor(e, factor_range=tuple(min(e * f, 0.98) for f in MOTOR_BAND))
+    return PropulsionSystem(propeller=prop, motor=motor, n=1)
 
 
 def _code_hash() -> str:
@@ -310,32 +329,57 @@ def sweep(m: Mace2, progress=None, workers: int | None = None) -> pd.DataFrame:
 
 
 def with_power(m: Mace2, results: pd.DataFrame) -> pd.DataFrame:
-    """The sweep with power, power_low and power_high recomputed for the
-    design's propulsion (NaN where the drag is NaN)."""
+    """The sweep with power and its band (PropulsionSystem.power_band)
+    recomputed for the design's propulsion (NaN where the drag is NaN)."""
     atm, prop, S = m.atm, propulsion(m.design), m.aircraft.S
-    out = results.copy()
-    for name, cd in (("power", "cd"), ("power_low", "cd_low"), ("power_high", "cd_high")):
-        out[name] = [
-            float(np.squeeze(prop(atm, u, 0.5 * atm.rho * u**2 * S * c))) if np.isfinite(c) else np.nan
-            for u, c in zip(out.u, out[cd])
-        ]
-    return out
+    rows = []
+    for u, cd, lo, hi in zip(results.u, results.cd, results.cd_low, results.cd_high):
+        qs = 0.5 * atm.rho * u**2 * S
+        rows.append(prop.power_band(atm, u, qs * cd, qs * lo, qs * hi))
+    band = pd.DataFrame(rows, index=results.index)
+    return results.drop(columns=[c for c in band.columns if c in results]).join(band)
+
+
+def _combine(x, a, b):
+    """x moved by the root-sum-square of a - x and b - x, in the direction
+    they move it (bools: all of them). Used for figures from runs at one end of
+    the drag range (a) and one end of the propulsion range (b)."""
+    if isinstance(x, dict):
+        return {k: _combine(v, a.get(k, np.nan), b.get(k, np.nan)) for k, v in x.items()}
+    if isinstance(x, (bool, np.bool_)):
+        return bool(x and a and b)
+    if not isinstance(x, (int, float, np.number)):
+        return x
+    if not np.isfinite([x, a, b]).all():
+        return next((v for v in (a, b) if not np.isfinite(v)), x)
+    da, db = a - x, b - x
+    return float(x + np.sign(da + db) * np.hypot(da, db))
 
 
 def mission(m: Mace2, results: pd.DataFrame) -> dict:
-    """assess_solar_performance for the likely drag and both ends of its range,
-    as {"likely": ..., "low": ..., "high": ..., "log": printed text}. "low" is
-    the low-drag end (more speed and endurance)."""
+    """assess_solar_performance for the likely drag and propulsion and both
+    ends of their combined range, as {"likely": ..., "low": ..., "high": ...,
+    "log": printed text}. "low" is the low-power end (more speed and
+    endurance): each figure there is the likely one moved by the root-sum-square
+    of its changes at the low-drag end and at the efficient propulsion end, and
+    "high" likewise. The runs at each end are under "runs"."""
     d = m.design
     results = with_power(m, results)
     aircraft = replace(m.aircraft, propulsion=propulsion(d))
-    out = {}
+    runs = {}
     log = io.StringIO()
-    for end, power, cd in (("likely", "power", "cd"), ("low", "power_low", "cd_low"), ("high", "power_high", "cd_high")):
+    cases = {  # name: (power column, cd column, propulsion end)
+        "likely": ("power", "cd", "likely"),
+        "drag_low": ("power_drag_low", "cd_low", "likely"),
+        "drag_high": ("power_drag_high", "cd_high", "likely"),
+        "prop_low": ("power_prop_low", "cd", "low"),
+        "prop_high": ("power_prop_high", "cd", "high"),
+    }
+    for name, (power, cd, end) in cases.items():
         r = results.assign(power=results[power], cd=results[cd])
-        buf = log if end == "likely" else io.StringIO()
+        buf = log if name == "likely" else io.StringIO()
         with contextlib.redirect_stdout(buf):
-            out[end] = assess_solar_performance(
+            runs[name] = assess_solar_performance(
                 r,
                 aircraft,
                 m.npanels,
@@ -345,9 +389,16 @@ def mission(m: Mace2, results: pd.DataFrame) -> dict:
                 altitude=d.altitude,
                 climb_height=d.climb_height,
                 climb_time=d.climb_time_min * 60,
+                propulsion_end=end,
             )
-    out["log"] = log.getvalue()
-    return out
+    likely = runs["likely"]
+    return {
+        "likely": likely,
+        "low": _combine(likely, runs["drag_low"], runs["prop_low"]),
+        "high": _combine(likely, runs["drag_high"], runs["prop_high"]),
+        "runs": runs,
+        "log": log.getvalue(),
+    }
 
 
 def design_fields() -> list[str]:

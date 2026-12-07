@@ -1,7 +1,7 @@
 ---
-state: ready
+state: needs-decision
 code: branch
-next: "Agent: build steps 1-5 and 7 with nominal APC props and catalogue motors; the MACE0 check waits on the hardware task"
+next: "User: look over the propulsion model and decide how to treat the MACE0 efficiency gap (0.47 flown, 0.65 modelled)"
 updated: 2026-12-07
 where: "branch propulsion-model, worktree ~/source/worktrees/propulsion-model"
 ---
@@ -121,7 +121,68 @@ root-sum-square into the power band. The drag-only columns stay so both stay vis
 6. **Scope: agreed.** Model the props named in each option. A prop and pitch sweep in
    the MACE2 explorer is a separate item later.
 
-## Steps, once decided
+## Built (2026-12-07, branch propulsion-model)
+
+The user asked for a simpler model too, for preliminary design and when the
+hardware is not known. That is what MACE0 and MACE2 use for now.
+
+- **`MomentumPropeller(diameter, pitch=None)`**, the preliminary-design prop:
+  momentum theory times a profile efficiency k, shaft power T (V + v_i) / k.
+  k is 0.80 (0.68-0.84): APC's 12x6E, 16x10E and 21x13E tables at sea level and
+  6000 m, 11-30 m/s, 4-25 N give k a median of 0.79 and a 90th percentile of
+  0.84; 0.68 is the 10th percentile and also 0.80 x 0.85 (the allowance for
+  APC being optimistic). With a pitch it estimates rpm from the blade angle at
+  75% radius, blade_alpha = 2 deg fitted to the same points: 15% rms, 40% worst.
+  It has no off-design loss, so it is optimistic for a prop far from its pitch,
+  but for the MACE2 props it gives power within 3% of the APC tables from 11 to
+  30 m/s.
+- **`TablePropeller.load("16x10E")`**: APC tables in
+  `src/acdesign/data/propellers/apc_*.csv` (12x6E, 16x10E, 21x13E; APC has no
+  21x12E), equal-Re lookup at altitude, NaN and `prop_in_range` False outside
+  the tables. Low end: Cp / 0.85.
+- **`DCMotor(kv, rm, i0, ...)`** with voltage and current flags, and
+  **`FactorMotor`** with a (low, likely, high) range and an rpm flag in place of
+  its old exponential penalty. `EmpiricalPropeller` and `LookupPropeller` are
+  gone.
+- **`PropulsionSystem.operate`** returns the operating point (rpm, J, prop and
+  motor efficiency, current, voltage, `feasible`); `power_band` gives
+  `power_drag_*`, `power_prop_*` and the root-sum-square `power_low/high`.
+  `Aircraft.calculate_design_point` and `mace2_design.with_power` use it, and
+  `assess_solar_performance` takes `propulsion_end` and returns the climb rpm,
+  efficiencies and `climb_feasible`. `mace2_design.mission` combines the drag
+  and propulsion ends figure by figure.
+- **MACE2**: momentum prop (16x10, 21x12, 16x10) and motor 0.85 (0.80-0.88,
+  placeholder) through `mace2_design.propulsion`, which the option scripts now
+  use; `prop_table` picks an APC table instead. Sweeps and
+  `aircraft_performance_summary.md` regenerated from the existing drag columns
+  (no AVL rerun; the drag code did not change). Level-flight power fell 8-20%,
+  climb power rose 8-16% (option 1 470 -> 542 W, 2 632 -> 683 W, 3 589 -> 681 W),
+  the climb speed rose 1 m/s for options 1 and 3, max solar speed rose
+  1.6-1.8 m/s and the 20 m/s endurance 1-8 min. The bands are much wider.
+- **MACE0**: two 12x6 momentum props, motor 0.85 (0.80-0.88); its sweep power
+  fell about 21%.
+
+### The MACE0 gap: needs a decision
+
+At sea level and 10-24 m/s the model gives MACE0 an overall efficiency of about
+0.65 (prop 0.76 x motor 0.85). The powered flights gave about 0.47 against the
+drag model of the time (mace0_flight_test_m.py §10, local), and 0.52 is the
+bottom of the model's own range. So the flights say power is about 1.4x what the
+model predicts, and the MACE2 figures are probably optimistic too. Possible
+causes: slipstream drag on the wing and pod, two small motors and ESCs at part
+load (30-130 W each), and real props below APC's computed figures. Options:
+
+1. Leave it, and say in the summary that the figures are optimistic (as now).
+2. Add an installed-efficiency calibration fitted to the MACE0 flights (about
+   0.72), kept apart from the prediction like the drag `FlightCalibration`, and
+   decide whether it applies to MACE2.
+3. Set the low end of the propulsion range from the flights, so the band
+   includes them.
+
+The real hardware (tasks/propulsion-hardware.md) and a rerun of the §10 energy
+balance with today's drag would narrow this down.
+
+## Steps as planned
 
 1. Get the prop tables and motor data for MACE0 and the MACE2 options, convert them
    to one CSV format (J, Ct, Cp, rpm, with the source in a header line), and load
@@ -133,8 +194,8 @@ root-sum-square into the power band. The drag-only columns stay so both stay vis
 5. Tests: a table read back unchanged, the solver against a worked case, the motor
    against a datasheet point, and the out-of-range, unreachable-rpm and
    over-current flags.
-6. MACE0 check: the model's overall η along the powered windows, against the 0.47
-   from the flights. The flight data stays local, and only the comparison numbers
+6. MACE0 check (not done: waits on the hardware): the model's overall η along
+   the powered windows, against the 0.47 from the flights. The flight data stays local, and only the comparison numbers
    go in the repo, as now. It depends on the drag model, so it uses the drag that is
    on main at that point.
 7. Regenerate the MACE2 sweeps and `aircraft_performance_summary.md`, and say how
