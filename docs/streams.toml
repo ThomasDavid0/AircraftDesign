@@ -7,7 +7,7 @@
 name = "Performance pipeline fixes"
 issue = 2
 status = "Now"
-next = "User: look over review/performance-pipeline and merge it to main. Agent: polar fitting (in progress on polar-fitting), then the propulsion model"
+next = "User: look over review/performance-pipeline, then polar-fitting (built on it), and merge. Agent: the propulsion model proposal"
 where = "review/performance-pipeline; polar-fitting"
 items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "tasks/propulsion-model"]
 
