@@ -1,9 +1,8 @@
 ---
-state: needs-check
-code: branch
-next: "User: look over branch polar-fitting (PCHIP polars, new CLAF line fit, MACE2 max solar speed +0.3-0.4 m/s); it merges after review/performance-pipeline"
+state: done
+code: main
+next: "Merged to main on 2026-12-07"
 updated: 2026-12-07
-where: "polar-fitting (off review/performance-pipeline)"
 ---
 
 # Polar fitting: interpolate instead of a degree-4 polynomial

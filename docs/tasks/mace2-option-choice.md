@@ -1,7 +1,6 @@
 ---
 state: needs-decision
-code: branch
-where: "review/performance-pipeline"
+code: main
 next: "User: choose between MACE2 options 1-3 (aircraft_performance_summary.md), once the drag ranges and propulsion model are in"
 updated: 2026-12-07
 ---

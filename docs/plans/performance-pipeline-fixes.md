@@ -1,8 +1,7 @@
 ---
-state: needs-check
-code: branch
-where: "review/performance-pipeline"
-next: "User: look over review/performance-pipeline and say whether it merges to main"
+state: done
+code: main
+next: "Merged to main on 2026-12-07"
 updated: 2026-12-07
 ---
 

@@ -7,8 +7,8 @@
 name = "Performance pipeline fixes"
 issue = 2
 status = "Now"
-next = "User: look over review/performance-pipeline, then polar-fitting (built on it), and merge. Agent: the propulsion model proposal"
-where = "review/performance-pipeline; polar-fitting"
+next = "Agent: propose the propulsion model; then user decides"
+where = "main"
 items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "tasks/propulsion-model"]
 
 [[stream]]
@@ -16,7 +16,7 @@ name = "Drag build-up and MACE0 flight tests"
 issue = 3
 status = "Now"
 next = "User: look over the drag build-up and whether the flight calibration stays in the MACE2 options"
-where = "review/performance-pipeline; MACE0 flight data local only (not in the repo)"
+where = "main; MACE0 flight data local only (not in the repo)"
 items = ["plans/drag-build-up", "tasks/mace0-flight-data-public"]
 
 [[stream]]

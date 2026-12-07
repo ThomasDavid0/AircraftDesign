@@ -1,7 +1,7 @@
 ---
 state: ready
-code: none
-next: "Agent: one build_mace2(**params) with a table of options, results returned as an object, summary generated from it, cache keyed on the inputs"
+code: main
+next: "Agent: the option scripts use mace2_design.py (on main), mass from the mass budget, summary generated from it"
 updated: 2026-12-07
 ---
 

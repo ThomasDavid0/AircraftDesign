@@ -1,8 +1,7 @@
 ---
 state: needs-check
-code: branch
-where: "review/performance-pipeline"
-next: "User: look over the drag build-up (performance/drag.py, mace2/mace2_drag.py) and whether the 0.007 flight calibration should stay in the MACE2 options"
+code: main
+next: "User: look over the drag build-up (performance/drag.py, mace2/mace2_drag.py, now on main) and whether the 0.007 flight calibration should stay in the MACE2 options"
 updated: 2026-12-07
 ---
 

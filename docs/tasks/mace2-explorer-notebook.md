@@ -1,9 +1,8 @@
 ---
-state: needs-check
-code: branch
-next: "User: try the notebook (marimo run examples/solar_plane/mace2/mace2_explorer.py); merges after polar-fitting"
+state: done
+code: main
+next: "Merged to main on 2026-12-07: marimo run examples/solar_plane/mace2/mace2_explorer.py"
 updated: 2026-12-07
-where: "mace2-explorer (off polar-fitting)"
 ---
 
 # MACE2 explorer notebook
