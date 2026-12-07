@@ -1,9 +1,9 @@
 ---
-state: in-progress
+state: needs-check
 code: branch
-next: "Agent (in progress): marimo notebook to vary the MACE2 design and see the performance"
+next: "User: try the notebook (marimo run examples/solar_plane/mace2/mace2_explorer.py); merges after polar-fitting"
 updated: 2026-12-07
-where: "mace2-explorer (off polar-fitting), worktree ~/source/worktrees/mace2-explorer"
+where: "mace2-explorer (off polar-fitting)"
 ---
 
 # MACE2 explorer notebook
