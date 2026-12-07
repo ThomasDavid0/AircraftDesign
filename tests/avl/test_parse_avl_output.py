@@ -1,25 +1,33 @@
-from acdesign.avl.parse_avl_output import parse_strip_force_df, parse_strip_forces, parse_total_forces
-from pathlib import Path    
-import numpy as np
+from pathlib import Path
+
 import pandas as pd
+
+from acdesign.avl.parse_avl_output import (
+    parse_stability_derivatives,
+    parse_strip_force_df,
+    parse_total_forces,
+)
+
+DATA = Path(__file__).parents[1] / "data"
 
 
 def test_parse_strip_forces():
-    file = Path("tests/data/strip_forces.out")
-    df = parse_strip_force_df(file)
-    assert isinstance(df, pd.DataFrame)
-    assert len(df) == 50
+    file = Path(f"{DATA}/strip_forces.out")
+    sfdf = parse_strip_force_df(file)
+    assert isinstance(sfdf, pd.DataFrame)
+    assert len(sfdf) == 200
 
-    sload = parse_strip_forces(file, b=4.5)
-    ys = np.linspace(0, 1, 10)
-    loads = sload(ys)
-    assert len(loads) == 10
-    test_vals = sload(df.Yle.values * 2 / 4.5)
-    loads = df.c_cl / df.c_cl.mean()
-    np.testing.assert_allclose(test_vals, loads)
+
 
 
 def test_pase_total_forces():
-    file = Path("tests/data/total_forces.out")
+    file = Path(f"{DATA}/total_forces.out")
     data = parse_total_forces(file)
     assert data["CLtot"] == 0.9
+
+
+def test_parse_stability_derivatives():
+    file = Path(f"{DATA}/stability_derivatives.out")
+    data = parse_stability_derivatives(file)
+    assert isinstance(data, dict)
+    assert len(data)==62

@@ -1,48 +1,25 @@
 
-from acdesign.airfoils.polar import UIUCPolar
-from acdesign.performance.aero import WingAero, FuseAero, AircraftAero
-from acdesign.atmosphere import Atmosphere
 
-from pytest import fixture, approx
+from pytest import approx
 import numpy as np
-import pandas as pd
 
-from .conftest import op, fd, wing, dmodel
 
 
 def test_fuse_drag(op, fd):
-    f = fd(op, 0)
-    
-    assert f["S"] == approx(0.785398,1e-4)
-    assert f["re"]==approx(3096098.6, 1)
-    assert f["Cd"]==approx(0.00365, 1e-3)
+    f = fd(op.atm, op.V, 0).iloc[0]
+
+    assert f["S"] == approx(0.785398, 1e-4)
+    # sea-level mu from the atmosphere table (1.79e-5), not the old 1.82e-5 constant
+    assert f["re"] == approx(3148528, 1e-3)
+    # Schlichting flat plate 0.00365 x form factor 1.2, plus a little crossflow
+    # drag at the -2 deg setting angle
+    assert f["Cd"] == approx(0.00365 * 1.2, 1e-2)
 
 
-@fixture
-def plane():
-    b = 2
-    smc = 0.2
-    S = b * smc
-    clarky = UIUCPolar.local("CLARKYB")
-    sa7038 = UIUCPolar.local("SA7038")
-    e472 = UIUCPolar.local("E472")
-    fus_length = 1
-    return AircraftAero(
-        WingAero(b, S, [clarky, sa7038], [0, 0.4, 1]),
-        WingAero(b * 0.25, S * 0.2, [e472], [0, 1]),
-        WingAero(b * 0.15, S * 0.1, [e472], [0, 1]),
-        FuseAero(fus_length, 0.05),
-        0.02,
-        fus_length * 0.75,
-    )
+def test_fuse_crossflow_follows_alpha_sign(op, fd):
+    up = fd(op.atm, op.V, np.radians(12)).iloc[0]
+    down = fd(op.atm, op.V, np.radians(-8)).iloc[0]  # same angle either side of the setting angle
+    assert up.Cl == approx(-down.Cl)
+    assert up.Cd == approx(down.Cd)
+    assert up.Cd > up.Cd0
 
-def test_trim(plane: AircraftAero):
-    atm = Atmosphere.alt(0)
-    v = 20
-    lift = 5*9.81
-
-    res = plane.trim(atm, v, lift)
-    assert (res.lift_tail + res.lift_wing).iloc[0] == approx(lift, rel=0.01)
-    
-
-    

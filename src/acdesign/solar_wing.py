@@ -1,38 +1,37 @@
-from dataclasses import dataclass, field
-from turtle import st
-from typing import Literal
+from dataclasses import dataclass
 
+import geometry as g
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from scipy.interpolate import make_interp_spline
+from scipy.optimize import root_scalar
+
+from acdesign.aircraft import Aircraft
 from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import WingPanel
-from acdesign.performance.aero import WingAero
+from acdesign.airfoils import Airfoil
 from acdesign.atmosphere import Atmosphere
-import numpy as np
-import numpy.typing as npt
-import pandas as pd
-from acdesign.performance.propulsion import (
-    PropulsionSystem,
-    FactorMotor,
-    ConstantPropeller,
-)
-import plotly.graph_objects as go
-from scipy.interpolate import RegularGridInterpolator, interp1d
+from acdesign.performance.drag import TRIPPED, SurfaceCondition
 
-
-pw = 0.13
-propulsion = PropulsionSystem(
-    propeller=ConstantPropeller(0.5, 3000),
-    motor=FactorMotor(0.65),
-)
-atm = Atmosphere.alt(0)
+pw = 0.13  # solar cell width and length, m
+G = 9.81
+CELL_VOLTAGE = 4.0  # LiPo volts per cell used for battery energy
 
 
 @dataclass
 class SolarWing:
+    """A wing covered in solar cells. Its panels get the surface condition given
+    to the constructors, TRIPPED by default: cell edges are unlikely to let the
+    flow stay laminar, so the profile drag comes from the airfoil's tripped
+    polar. Pass surface=CLEAN for a wing whose cells are faired in smoothly."""
+
     wing: Wing
-    aero: WingAero
     npanels: int
-    propulsion: PropulsionSystem = field(default_factory=lambda: propulsion)
-    cell_power = 3
+    cell_power = 2.5
+    flap_w: float = 0.0
+    aileron_w: float = 0.0
+    gap: float = 0.02
 
     def data(self):
         return {
@@ -41,44 +40,78 @@ class SolarWing:
             "S": self.wing.S,
             "SMC": self.wing.smc,
             "AR": self.wing.AR,
-            "TR": self.wing.C(1)[0] / self.wing.C(0)[0],
+            "TR": self.wing.C(1) / self.wing.C(0),
         }
 
     @staticmethod
-    def straight(nrows, ncols, section):
-        b = nrows * pw + 0.1
-        C = ncols * pw + 0.1
-        wing = Wing([WingPanel.trapezoidal(b, b * C, 1)])
-        return SolarWing(
-            wing,
-            WingAero(b, b * C, [section], [0, 1]),
-            len(SolarWing.place_panels(wing)) * 2,
-        )
-
-    @staticmethod
-    def double_taper(nrows1, nrows2, ncols, section):
-        b1 = nrows1 * pw + 0.05
-        b2 = nrows2 * pw + 0.05
-        b = b1 + b2
-        CR = ncols * pw + 0.03 if ncols > 1 else ncols * pw + 0.1
-        CT = pw + 0.05
-
-        S = b1 * CR + b2 * (CR + CT) / 2
+    def straight(
+        name: str,
+        nrows: int,
+        ncols: int,
+        airfoil: Airfoil,
+        control_w: float = 0,
+        gap=0.03,
+        surface: SurfaceCondition = TRIPPED,
+    ):
+        b = nrows * pw + gap * 4
+        C = gap + ncols * pw + max(control_w, gap)
         wing = Wing(
-            [
-                WingPanel.trapezoidal(b1, b1 * CR, 1),
-                WingPanel.trapz_crct(b2, CR, CT, 0.25),
-            ]
+            name or "solar wing",
+            g.P0(),
+            [WingPanel.trapezoidal(b, b * C, 1, airfoils={0: airfoil}, surface=surface)],
         )
         return SolarWing(
             wing,
-            WingAero(b, S, [section], [0, 1], wing.C),
-            len(SolarWing.place_panels(wing))
-            * 2,  # for now assume 1 row in tip section
+            len(SolarWing.place_panels(wing, flap_w=control_w, aileron_w=control_w, gap=gap)) * 2,
+            flap_w=control_w,
+            aileron_w=control_w,
+            gap=gap
         )
 
     @staticmethod
-    def straight_to_elliptical(nrows1, nrows2, ncols, section):
+    def double_taper(
+        name: str,
+        nrows1,
+        nrows2,
+        ncolsroot,
+        ncolstip,
+        airfoil: Airfoil,
+        flap_w: float = 0,
+        aileron_w: float = 0,
+        gap: float = 0.03,
+        surface: SurfaceCondition = TRIPPED,
+    ):
+        b1 = nrows1 * pw + gap * 4
+        b2 = nrows2 * pw + gap * 4
+
+        CR = gap + ncolsroot * pw + max(flap_w, gap)
+        CT = gap + ncolstip * pw + max(aileron_w, gap)
+
+        wing = Wing(
+            name or "solar_wing",
+            g.P0(),
+            [
+                WingPanel.trapezoidal(b1, b1 * CR, 1, airfoils={0: airfoil}, surface=surface),
+                WingPanel.trapz_crct(b2, CR, CT, 0.25, airfoils={0: airfoil}, surface=surface),
+            ],
+        )
+        return SolarWing(
+            wing,
+            len(SolarWing.place_panels(wing, flap_w, aileron_w, gap)) * 2,
+            flap_w=flap_w,
+            aileron_w=aileron_w,
+            gap=gap,
+        )
+
+    @staticmethod
+    def straight_to_elliptical(
+        name: str,
+        nrows1: int,
+        nrows2: int,
+        ncols: int,
+        airfoil: Airfoil,
+        surface: SurfaceCondition = TRIPPED,
+    ):
         """
         a = b2/2
         b = C/2
@@ -104,21 +137,23 @@ class SolarWing:
         b2 = np.sqrt(4 * Ym**2 / (1 - Cm**2 / (4 * C**2)))
 
         b1 = nrows1 * pw + 0.05
-        b = b1 + b2
-        S = b1 * C + C * b2 * np.pi / 4
 
         wing = Wing(
+            name or "solar_wing",
+            g.P0(),
             [
-                WingPanel.trapezoidal(b1, b1 * C, 1),
-                WingPanel.elliptical_cr(b2, C, 0.25),
-            ]
+                WingPanel.trapezoidal(b1, b1 * C, 1, airfoils={0: airfoil}, surface=surface),
+                # the cells stop just short of the tip, so the whole panel is tripped
+                WingPanel.elliptical_cr(b2, C, tiploc=0.25, airfoils={0: airfoil}, surface=surface),
+            ],
         )
 
         return SolarWing(
             wing,
-            WingAero(b, S, [section], [0, 1], wing.C),
-            len(SolarWing.place_panels(wing))
-            * 2,  # for now assume 1 row in tip section
+            len(SolarWing.place_panels(wing)) * 2,
+            flap_w=0,
+            aileron_w=0,
+            gap=0.03,
         )
 
     @staticmethod
@@ -127,26 +162,57 @@ class SolarWing:
         return ((wing.C(y * 2 / wing.b) - gap) // pw).astype(int)
 
     @staticmethod
-    def place_panels(wing: Wing):
-        y0 = 0.02
+    def place_panels(
+        wing: Wing, flap_w: float = 0, aileron_w: float = 0, gap: float = 0.03
+    ):
+        y0 = gap
         panels = []
         fus_joint_added = False
-        while y0 + pw < wing.b / 2 and SolarWing.ncols(wing, y0 + pw)[0]:
-            if y0 > 0.55 and not fus_joint_added:
-                y0 += 0.03
+
+        while y0 + pw < wing.b / 2:
+            # Add fuselage joint gap if needed
+            if y0 > 0.5 and not fus_joint_added:
+                y0 += gap * 2
                 fus_joint_added = True
-            for panel in range(SolarWing.ncols(wing, y0 + pw)[0]):
-                x0 = wing.le((y0) * 2 / wing.b)[0] + 0.015 + panel * pw
-                panels.append((x0, y0))
+
+            # Determine which panel this row is in (check at row start)
+            panel_id = wing.get_panel(y0 + pw, from_distance=True)[0]
+
+            # Flap on all panels except last, aileron on last panel only
+            control_w = gap + max(
+                flap_w if panel_id < len(wing.panels) - 1 else aileron_w, gap
+            )
+
+            # Calculate usable chord and number of panels that fit
+            chord = wing.C(y0 + pw, from_distance=True)
+
+            usable_chord = chord - control_w + 0.01
+            ncols = int(usable_chord // pw)
+
+            if ncols <= 0:
+                break
+
+            # Place solar panels in this row
+            x0 = wing.le(y0 + pw, from_distance=True) + gap
+
+            for i in range(ncols):
+                panels.append((x0 + i * pw, y0))
+
             y0 += pw
 
         return panels
 
-    def plot(self, fig=None, row=None, col=None):
+    def plot(
+        self,
+        fig=None,
+        row=None,
+        col=None,
+    ):
         fig = go.Figure() if fig is None else fig
         y = np.linspace(0, 1, 100)
         yb = y * self.wing.b / 2
 
+        # Plot right side (positive y)
         fig.add_trace(
             go.Scatter(
                 x=yb,
@@ -154,6 +220,7 @@ class SolarWing:
                 mode="lines",
                 name="LE",
                 line=dict(color="black"),
+                showlegend=False,
             ),
             row=row,
             col=col,
@@ -165,12 +232,41 @@ class SolarWing:
                 mode="lines",
                 name="TE",
                 line=dict(color="black"),
+                showlegend=False,
             ),
             row=row,
             col=col,
         )
 
-        panels = SolarWing.place_panels(self.wing)
+        # Plot left side (negative y)
+        fig.add_trace(
+            go.Scatter(
+                x=-yb,
+                y=self.wing.le(y),
+                mode="lines",
+                name="LE",
+                line=dict(color="black"),
+                showlegend=False,
+            ),
+            row=row,
+            col=col,
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=-yb,
+                y=self.wing.le(y) + self.wing.C(y),
+                mode="lines",
+                name="TE",
+                line=dict(color="black"),
+                showlegend=False,
+            ),
+            row=row,
+            col=col,
+        )
+
+        panels = SolarWing.place_panels(self.wing, self.flap_w, self.aileron_w, self.gap)
+        
+        # Plot solar panels on right side
         for x0, y0 in panels:
             fig.add_shape(
                 xref="x",
@@ -183,7 +279,24 @@ class SolarWing:
                 row=row,
                 col=col,
             )
+        
+        # Plot solar panels on left side
+        for x0, y0 in panels:
+            fig.add_shape(
+                xref="x",
+                yref="y",
+                type="rect",
+                y0=x0,
+                x0=-y0 - pw,
+                y1=x0 + pw,
+                x1=-y0,
+                row=row,
+                col=col,
+            )
+        
         panels = np.array(panels)
+        
+        # Add panel numbers on right side
         fig.add_trace(
             go.Scatter(
                 x=panels[:, 1] + pw / 2,
@@ -191,7 +304,23 @@ class SolarWing:
                 mode="text",
                 text=np.arange(len(panels)) + 1,
                 marker=dict(color="red", size=2),
-                name="Solar Cells",
+                name="Solar Cells (Right)",
+                showlegend=False,
+            ),
+            row=row,
+            col=col,
+        )
+        
+        # Add panel numbers on left side
+        fig.add_trace(
+            go.Scatter(
+                x=-(panels[:, 1] + pw / 2),
+                y=panels[:, 0] + pw / 2,
+                mode="text",
+                text=np.arange(len(panels)) + len(panels) + 1,
+                marker=dict(color="red", size=2),
+                name="Solar Cells (Left)",
+                showlegend=False,
             ),
             row=row,
             col=col,
@@ -200,168 +329,156 @@ class SolarWing:
         fig = fig.update_layout(yaxis=dict(scaleanchor="x", scaleratio=1))
         return fig
 
-    def drag(
-        self, atm: Atmosphere, v: npt.ArrayLike, lift: npt.ArrayLike, n: float = 50
-    ):
-        cls = self.aero.get_cl(atm, v, lift)
-
-        loads, sloads = self.wing.run_avl(
-            cls, ylocs=np.linspace(0, 1, n), sections=[self.aero.polars[0]] * n
-        )
-
-        wing_results = self.aero(atm, v, lift, sloads[-1], n=50, mode="oto")
-
-        Cd = loads.CDind + wing_results.Cd0
-        return 0.5 * atm.rho * v**2 * self.wing.S * Cd
-
     @property
     def solar_power(self):
         return self.npanels * self.cell_power
 
-    def run(
-        self, mass: npt.ArrayLike, airspeed: npt.ArrayLike, atm: Atmosphere, n: int = 50
-    ):
-        odf = pd.DataFrame(dict(mass=mass, airspeed=airspeed, lift=mass * 9.81))
 
-        odf = odf.assign(cl=self.aero.get_cl(atm, airspeed, odf.lift))
+def assess_solar_performance(
+    results: pd.DataFrame | None,
+    aircraft: Aircraft,
+    npanels: int,
+    cell_power: float = 2.5,
+    battery_capacity: float = 17.4,
+    battery_cells: int = 6,
+    altitude: float = 6000,
+    climb_height: float = 2000,
+    climb_time: float = 15 * 60,
+    climb_speed: float | None = None,
+):
+    """Print mission numbers from an airspeed sweep and return them in a dict.
 
-        loads, sloads = self.wing.run_avl(
-            odf.cl, ylocs=np.linspace(0, 1, n), sections=[self.aero.polars[0]] * n
-        )
+    altitude must match the atmosphere the sweep used. Sweep points whose strip
+    cl is outside the polar data, or whose Re is below it, are dropped (see
+    Aircraft.calculate_drag); the dropped speeds are printed and returned.
+    Points that are only above the polar Re range are kept and listed: there
+    the highest-Re table is used, and as cd falls with Re that overestimates
+    profile drag a little. Durations are only given for airspeeds inside the
+    kept part of the sweep. Solar-assisted endurance is inf when solar power
+    covers the power needed (energy-neutral).
 
-        odf = pd.concat([odf, loads.loc[:, ["CDind", "CDff", "e"]]], axis=1)
-
-        # TODO just taking the last sload here, wont work if cl is 0.
-        aero = self.aero(atm, odf.airspeed, odf.lift, sloads[-1], n=50, mode="oto")
-
-        odf = odf.merge(
-            aero.loc[:, ["wing_l", "fs_v", "Cd0"]],
-            left_on=["lift", "airspeed"],
-            right_on=["wing_l", "fs_v"],
-        )
-
-        odf = odf.assign(Cd=odf.CDind + odf.Cd0)
-        odf = odf.assign(drag=0.5 * atm.rho * odf.airspeed**2 * self.wing.S * odf.Cd)
-
-        odf = odf.assign(
-            power=self.propulsion(atm, odf.airspeed, odf.drag),
-            solar_power=self.solar_power,
-        )
-
-        return odf
-
-    def power_interpolator(
-        self,
-        atm: Atmosphere,
-        mass: npt.ArrayLike,
-        airspeed: npt.ArrayLike,
-        method: Literal[
-            "linear", "nearest", "slinear", "cubic", "quintic", "pchip"
-        ] = "cubic",
-        n: int = 50,
-    ):
-        indf = pd.DataFrame(
-            np.array(np.meshgrid(mass, airspeed)).reshape(2, -1).T,
-            columns=["mass", "airspeed"],
-        )
-
-        results = self.run(indf.mass, indf.airspeed, atm, n)
-
-        return RegularGridInterpolator(
-            (mass, airspeed),
-            results.power.values.reshape(len(airspeed), len(mass)).T,
-            method=method,
-        )
-
-    def max_mass(
-        self,
-        airspeed: npt.ArrayLike,
-        atm: Atmosphere,
-        min_mass: float = 6,
-        max_mass: float = 15,
-    ):
-        masses = np.linspace(min_mass, max_mass, 30)
-
-        mass, u = np.meshgrid(masses, np.atleast_1d(airspeed), indexing="ij")
-        mass, u = mass.flatten(), u.flatten()
-
-        odf = self.run(mass, u, atm)
-
-        surplus = odf.solar_power > odf.power
-
-        return odf.loc[surplus].groupby("airspeed").max().mass
-
-
-@dataclass
-class SolarWingResults:
-    data: pd.DataFrame
-    power_interpolator: (
-        RegularGridInterpolator  # given mass and airspeed, calculate power
+    The climb gains climb_height (m) in climb_time (s) with no sun, at
+    climb_speed (m/s; the minimum-power speed of the sweep if None). Its power
+    comes from aircraft.propulsion with thrust = drag + m*g*climb_rate/u, so
+    propeller and motor losses apply. Drag is the level-flight drag from the
+    sweep at altitude.
+    """
+    wing = aircraft.wing[0]
+    print(
+        f"mass={aircraft.mass.m[0]:.1f} kg, b={aircraft.wing.b:.2f} m, S={aircraft.wing.S:.2f} m^2, "
+        f"SMC={wing.smc:.2f} m, Cr={wing.C(0):.2f} m, Ct={wing.C(1):.2f} m, AR={wing.AR:.2f}"
     )
 
-    @staticmethod
-    def from_dataframe(
-        df: pd.DataFrame,
-        method: Literal[
-            "linear", "nearest", "slinear", "cubic", "quintic", "pchip"
-        ] = "cubic",
-    ):
-        mass = np.sort(df.mass.unique())
-        airspeed = np.sort(df.airspeed.unique())
-        power_interpolator = RegularGridInterpolator(
-            (mass, airspeed),
-            df.power.values.reshape(len(airspeed), len(mass)).T,
-            method=method, bounds_error=False
-        )
+    print(f"Solar panels: {npanels}")
+    max_cl = 0.7
+    u_4000_cl06 = (
+        2 * aircraft.mass.m[0] * G / (Atmosphere.alt(4000).rho * aircraft.S * max_cl)
+    ) ** 0.5
+    print(f"Landing airspeed @ 4000m: {u_4000_cl06:.2f} m/s")
+    summary = dict(landing_speed=u_4000_cl06)
 
-        return SolarWingResults(
-            df,
-            power_interpolator,
-        )
+    if results is None:
+        print("No results provided, skipping solar performance assessment.")
+        return summary
 
-    @staticmethod
-    def build(
-        wing: SolarWing,
-        mass: npt.ArrayLike,
-        airspeed: npt.ArrayLike,
-        atm: Atmosphere,
-        method: Literal[
-            "linear", "nearest", "slinear", "cubic", "quintic", "pchip"
-        ] = "cubic",
-        n: int = 50,
-    ):
-        indf = pd.DataFrame(
-            np.array(np.meshgrid(mass, airspeed)).reshape(2, -1).T,
-            columns=["mass", "airspeed"],
-        )
+    if "valid" in results:
+        valid = results.valid.astype(bool)
+        if {"cl_in_range", "re_below_range"} <= set(results.columns):
+            ok = results.cl_in_range.astype(bool) & ~results.re_below_range.astype(bool)
+        else:
+            ok = valid
+        dropped = results.loc[~ok]
+        summary["dropped_speeds"] = dropped.u.tolist()
+        for _, row in dropped.iterrows():
+            reasons = []
+            if "re_below_range" in row and row.re_below_range:
+                reasons.append("Re below polar data")
+            if "cl_in_range" in row and not row.cl_in_range:
+                reasons.append("cl outside polar data")
+            margin = f" (max cl/clmax {row.max_cl_clmax:.2f})" if "max_cl_clmax" in row else ""
+            print(f"Dropped {row.u:.1f} m/s: {', '.join(reasons) or 'invalid'}{margin}")
+        high_re = results.loc[ok & ~valid].u.tolist()
+        summary["high_re_speeds"] = high_re
+        if high_re:
+            print(
+                "Re above polar data (highest-Re polar used, profile drag slightly high) at "
+                + ", ".join(f"{u:.0f}" for u in high_re)
+                + " m/s"
+            )
+        results = results.loc[ok]
+    else:
+        summary["dropped_speeds"] = None
+        print("Results have no validity flags (rerun the sweep): using every point")
+    if len(results) < 4:
+        print(f"Only {len(results)} valid sweep points, need 4 to fit power: stopping")
+        return summary
 
-        results = wing.run(indf.mass, indf.airspeed, atm, n)
+    u_lo, u_hi = results.u.min(), results.u.max()
+    spline = make_interp_spline(results.u, results.power)
+    solar_power = npanels * cell_power
 
-        return SolarWingResults.from_dataframe(results, method)
+    def objective(u):
+        return solar_power - spline(u)
 
-    @property
-    def masses(self):
-        return self.power_interpolator.grid[0]
+    bracket = [max(12, u_lo), u_hi]
+    if objective(bracket[0]) * objective(bracket[1]) < 0:
+        result = root_scalar(objective, bracket=bracket, method="brentq")
+        summary["max_solar_speed"] = result.root
+        print(f"Max solar airspeed at {altitude:.0f} m: {result.root:.2f} m/s")
+    elif objective(bracket[0]) < 0:
+        print(f"Solar power ({solar_power:.0f} W) is below the power needed at {bracket[0]:.0f}-{bracket[1]:.0f} m/s")
+    else:
+        print(f"Solar power ({solar_power:.0f} W) exceeds the power needed up to {bracket[1]:.0f} m/s")
 
-    @property
-    def airspeeds(self):
-        return self.power_interpolator.grid[1]
+    if aircraft.propulsion is None:
+        raise ValueError(f"{aircraft.name} has no propulsion system, cannot calculate climb power")
+    atm = Atmosphere.alt(altitude)
+    u_climb = results.u.iloc[results.power.argmin()] if climb_speed is None else climb_speed
+    climb_rate = climb_height / climb_time
+    drag = 0.5 * atm.rho * u_climb**2 * aircraft.S * np.interp(u_climb, results.u, results.cd)
+    thrust = drag + aircraft.mass.m[0] * G * climb_rate / u_climb
+    climb_power = float(np.squeeze(aircraft.propulsion(atm, u_climb, thrust)))
+    climb_capacity = climb_power * climb_time / (battery_cells * CELL_VOLTAGE * 3600)
+    print(
+        f"Climb {climb_height:.0f} m in {climb_time / 60:.0f} min at {u_climb:.1f} m/s "
+        f"({climb_rate:.2f} m/s), no sun: {climb_power:.0f} W"
+    )
+    print(f"Capacity: {climb_capacity:.2f} Ah")
 
-    def get_mass(
-        self,
-        airspeed: npt.ArrayLike,
-        power: npt.ArrayLike,
-        kind: Literal["linear", "cubic", "quadratic"] = "quadratic",
-    ):
-        """Given airspeed and power, get max mass that can be flown"""
-        indf = pd.DataFrame(
-            np.array(np.meshgrid(self.masses, airspeed)).reshape(2, -1).T,
-            columns=["mass", "airspeed"],
-        )
-        indf = indf.assign(power=self.power_interpolator((indf.mass, indf.airspeed)))
+    cruise_capacity = battery_capacity * 0.7 - climb_capacity
+    print(f"Cruise capacity remaining (to 30%): {cruise_capacity:.2f} Ah")
+    cruise_energy_wmin = cruise_capacity * CELL_VOLTAGE * battery_cells * 60
+    summary.update(
+        solar_power=solar_power,
+        climb_speed=u_climb,
+        climb_power=climb_power,
+        climb_capacity=climb_capacity,
+        cruise_capacity=cruise_capacity,
+        endurance_no_sun={},
+        endurance_sun={},
+    )
 
-        results = indf.groupby("airspeed").apply(
-            lambda df: interp1d(df.power, df.mass, kind, bounds_error=False)(power),
-            include_groups=False,
-        )
-        return results.rename("mass").reset_index().assign(power=power).astype(float)
+    for u in (20, 30):
+        if not u_lo <= u <= u_hi:
+            print(f"{u} m/s is outside the sweep ({u_lo:.0f}-{u_hi:.0f} m/s), no duration")
+            continue
+        power = float(spline(u))
+        summary["endurance_no_sun"][u] = cruise_energy_wmin / power
+        print(f"{altitude:.0f}m, {u} m/s no sun duration: {cruise_energy_wmin / power:.0f} min")
+        if u == 30:
+            # The sun supplies part of the power, so the battery only covers the rest
+            net_power = power - solar_power
+            if net_power <= 0:
+                summary["endurance_sun"][u] = np.inf
+                print(
+                    f"{altitude:.0f}m, {u} m/s with sun duration: unlimited, solar power "
+                    f"({solar_power:.0f} W) covers the {power:.0f} W needed (energy-neutral)"
+                )
+            else:
+                summary["endurance_sun"][u] = cruise_energy_wmin / net_power
+                print(
+                    f"{altitude:.0f}m, {u} m/s with sun duration: "
+                    f"{cruise_energy_wmin / net_power:.0f} min"
+                )
+
+    return summary
