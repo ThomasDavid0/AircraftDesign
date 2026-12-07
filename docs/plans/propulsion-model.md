@@ -1,9 +1,8 @@
 ---
-state: needs-check
-code: branch
-next: "User: look over branch propulsion-model and say whether to merge it; the MACE0 gap is left as a warning, to revisit with the real hardware"
+state: done
+code: main
+next: "Done, merged 2026-12-07; the real hardware and the MACE0 gap continue in tasks/propulsion-hardware.md"
 updated: 2026-12-07
-where: "branch propulsion-model, worktree ~/source/worktrees/propulsion-model"
 ---
 
 # Propulsion model: real propeller data and a motor model

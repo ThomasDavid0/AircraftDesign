@@ -7,8 +7,8 @@
 name = "Performance pipeline fixes"
 issue = 2
 status = "Now"
-next = "User: look over branch propulsion-model and say whether to merge; confirm the real props and motors, then revisit the MACE0 efficiency gap"
-where = "main; propulsion model on branch propulsion-model"
+next = "User: confirm the real props and motors, then revisit the MACE0 efficiency gap"
+where = "main"
 items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "plans/propulsion-model", "tasks/propulsion-hardware"]
 
 [[stream]]
