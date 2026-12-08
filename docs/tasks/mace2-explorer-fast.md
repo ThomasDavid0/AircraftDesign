@@ -1,9 +1,8 @@
 ---
-state: needs-check
-code: branch
-next: "User: try marimo run examples/solar_plane/mace2/mace2_explorer.py on the branch, then merge"
+state: done
+code: main
+next: "Merged to main on 2026-12-08: marimo run examples/solar_plane/mace2/mace2_explorer.py"
 updated: 2026-12-08
-where: "branch mace2-explorer-fast"
 ---
 
 # MACE2 explorer on the fast performance model
