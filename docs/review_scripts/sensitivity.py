@@ -4,7 +4,6 @@ Run from the repo root with the acdesign conda env:
     python docs/review_scripts/sensitivity.py <output_dir>
 AVL runs go to <output_dir>; nothing in the repo is written.
 """
-import importlib.util
 import shutil
 import sys
 from pathlib import Path
@@ -16,12 +15,11 @@ from loguru import logger
 logger.remove()
 
 SCRATCH = Path(sys.argv[1])
-spec = importlib.util.spec_from_file_location(
-    "opt1", "examples/solar_plane/mace2/mace2_option1.py"
-)
-opt1 = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(opt1)
-aircraft = opt1.aircraft
+# option 1 from the MACE2 builder (it replaced mace2_option1.py on 2026-12-08)
+sys.path.insert(0, "examples/solar_plane/mace2")
+import mace2_design as md  # noqa: E402
+
+aircraft = md.build(md.OPTIONS["Option 1"]).aircraft
 
 import acdesign.aircraft.wing_panel as wp
 from acdesign.atmosphere import Atmosphere
