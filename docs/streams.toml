@@ -15,7 +15,7 @@ items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "plans/propu
 name = "Drag build-up and MACE0 flight tests"
 issue = 3
 status = "Now"
-next = "User: look over the drag build-up and whether the flight calibration stays in the MACE2 options"
+next = "User: close the issue (Status Done); both items are done"
 where = "main; MACE0 flight data local only (not in the repo)"
 items = ["plans/drag-build-up", "tasks/mace0-flight-data-public"]
 
