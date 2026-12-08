@@ -14,7 +14,7 @@ items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "plans/propu
 [[stream]]
 name = "Drag build-up and MACE0 flight tests"
 issue = 3
-status = "Now"
+status = "Done"
 next = "User: close the issue (Status Done); both items are done"
 where = "main; MACE0 flight data local only (not in the repo)"
 items = ["plans/drag-build-up", "tasks/mace0-flight-data-public"]
