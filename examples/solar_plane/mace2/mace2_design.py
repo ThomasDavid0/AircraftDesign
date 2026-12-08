@@ -1,7 +1,8 @@
 """MACE2 built from a handful of design variables, for the explorer notebook.
 
-Mace2Design holds the variables, OPTIONS the three design options (the same
-aircraft as mace2_option1-3.py), build() makes the Aircraft, sweep() runs the
+Mace2Design holds the variables, OPTIONS the three design options
+(mace2_options.py runs their sweeps and writes the summary), build() makes the
+Aircraft, sweep() runs the
 AVL airspeed sweep in parallel with a cache, and mission() recomputes power and
 the mission numbers from a sweep for the design's propulsion and battery.
 fast_sweep() gives the sweep in about a second from Aircraft.fast_airspeed_sweep
@@ -52,6 +53,7 @@ MISSION_FIELDS = {
     "motor_efficiency",
     "battery_cells",
     "battery_capacity",
+    "battery_pack",
     "cell_power",
     "climb_height",
     "climb_time_min",
@@ -98,6 +100,7 @@ class Mace2Design:
     motor_efficiency: float = 0.85
     battery_cells: int = 6
     battery_capacity: float = 17.4  # Ah
+    battery_pack: str = ""  # the pack layout and mass, for the summary
     cell_power: float = 2.5  # W per solar cell
     climb_height: float = 2000.0  # m
     climb_time_min: float = 15.0
@@ -108,7 +111,7 @@ class Mace2Design:
 
 
 OPTIONS = {
-    "Option 1": Mace2Design(),
+    "Option 1": Mace2Design(battery_pack="6 × 6S 2900 mAh in parallel (6S6P), 2.2 kg"),
     "Option 2": Mace2Design(
         nrows_inner=20,
         nrows_outer=24,
@@ -120,11 +123,12 @@ OPTIONS = {
         prop_pitch_in=12,
         battery_cells=10,
         battery_capacity=15.0,
+        battery_pack="6 × 5S 5000 mAh, 2 in series × 3 in parallel (10S3P), 3.38 kg",
     ),
     "Option 3": Mace2Design(nrows_inner=19, mass=10.0),
 }
 
-# the CSV each option's sweep is stored in (from mace2_option1-3.py)
+# the CSV each option's full sweep is stored in (written by mace2_options.py)
 OPTION_SWEEPS = {f"Option {i}": HERE / f"mace2_option{i}.csv" for i in (1, 2, 3)}
 
 
@@ -181,7 +185,7 @@ def _airfoils() -> tuple[Airfoil, Airfoil]:
 
 
 def build(d: Mace2Design) -> Mace2:
-    """The aircraft for a design, laid out as in mace2_option1.py."""
+    """The aircraft for a design."""
     wing_airfoil, tail_airfoil = _airfoils()
     main_wing = SolarWing.double_taper(
         name="main_wing",

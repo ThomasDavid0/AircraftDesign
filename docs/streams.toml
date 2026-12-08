@@ -23,9 +23,9 @@ items = ["plans/drag-build-up", "tasks/mace0-flight-data-public"]
 name = "MACE2 design options"
 issue = 4
 status = "Next"
-next = "Agent: parametric builder; then user: choose a configuration"
+next = "User: check the parametric builder (branch mace2-parametric-builder), then choose a configuration"
 where = "examples/solar_plane/mace2"
-items = ["tasks/mace2-explorer-notebook", "tasks/mace2-explorer-fast", "tasks/mace2-option-choice", "tasks/mace2-parametric-builder", "plans/fast-performance"]
+items = ["tasks/mace2-explorer-notebook", "tasks/mace2-explorer-fast", "tasks/mace2-option-choice", "tasks/mace2-parametric-builder", "tasks/mace2-mass-budget", "plans/fast-performance"]
 
 [[stream]]
 name = "F3A design"

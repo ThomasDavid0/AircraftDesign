@@ -7,25 +7,18 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import sys
-    from pathlib import Path
 
-    # Import main_wing and aircraft from mace0 module
-    #sys.path.insert(0, "examples/solar_plane/mace2")
-    import mace2_option1 as option1
-    import mace2_option2 as option2
     import marimo as mo
-    import pandas as pd
     import plotly.graph_objects as go
 
-    from acdesign.airfoils import Airfoil
-    from acdesign.atmosphere import Atmosphere
-    from acdesign.solar_wing import (  #, assess_solar_performance
-        SolarWing,
-        assess_solar_performance,
-    )
+    sys.path.insert(0, str(mo.notebook_dir()))
+    from mace2_options import load
 
+    from acdesign.solar_wing import assess_solar_performance
 
-
+    # each has aircraft, main_wing, npanels, results (the committed sweep), capacity and cells
+    option1 = load("Option 1")
+    option2 = load("Option 2")
     return assess_solar_performance, go, option1, option2
 
 
