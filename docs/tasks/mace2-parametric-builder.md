@@ -1,9 +1,8 @@
 ---
-state: needs-check
+state: done
 code: main
-next: "User: look at mace2_options.py and the generated summary on the branch, then merge"
+next: "Merged to main on 2026-12-08: python examples/solar_plane/mace2/mace2_options.py"
 updated: 2026-12-08
-where: "branch mace2-parametric-builder"
 ---
 
 # MACE2: one parametric builder instead of three copied scripts
