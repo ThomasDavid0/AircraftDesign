@@ -25,7 +25,7 @@ issue = 4
 status = "Next"
 next = "Agent: parametric builder; then user: choose a configuration"
 where = "examples/solar_plane/mace2"
-items = ["tasks/mace2-explorer-notebook", "tasks/mace2-option-choice", "tasks/mace2-parametric-builder", "plans/fast-performance"]
+items = ["tasks/mace2-explorer-notebook", "tasks/mace2-explorer-fast", "tasks/mace2-option-choice", "tasks/mace2-parametric-builder", "plans/fast-performance"]
 
 [[stream]]
 name = "F3A design"

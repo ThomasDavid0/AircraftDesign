@@ -6,7 +6,7 @@ AVL airspeed sweep in parallel with a cache, and mission() recomputes power and
 the mission numbers from a sweep for the design's propulsion and battery.
 fast_sweep() gives the sweep in about a second from Aircraft.fast_airspeed_sweep
 (one coarse AVL run), within about 0.5% on power, for optimisation and
-exploring (docs/plans/fast-performance.md).
+exploring (docs/plans/fast-performance.md); the explorer uses it by default.
 
 Only the geometry, mass and sweep settings need AVL (Mace2Design.aero_key).
 Propulsion, battery and mission settings are applied to a finished sweep, so
@@ -331,12 +331,21 @@ def sweep(m: Mace2, progress=None, workers: int | None = None) -> pd.DataFrame:
     return results
 
 
+_FAST_SWEEPS: dict[str, pd.DataFrame] = {}
+
+
 def fast_sweep(m: Mace2) -> pd.DataFrame:
     """The airspeed sweep from the fast linear model (Aircraft.fast_airspeed_sweep):
-    sweep()'s columns in about a second, not cached."""
+    sweep()'s columns in about a second, kept in memory for this process by the
+    aero fields."""
     d = m.design
-    with TemporaryDirectory() as ws:
-        return m.aircraft.fast_airspeed_sweep(m.atm, d.u_min, d.u_max, d.u_step, avl_workspace=ws)
+    key = json.dumps(d.aero_key(), sort_keys=True)
+    if key not in _FAST_SWEEPS:
+        with TemporaryDirectory() as ws:
+            _FAST_SWEEPS[key] = m.aircraft.fast_airspeed_sweep(
+                m.atm, d.u_min, d.u_max, d.u_step, avl_workspace=ws
+            )
+    return _FAST_SWEEPS[key].copy()
 
 
 def with_power(m: Mace2, results: pd.DataFrame) -> pd.DataFrame:

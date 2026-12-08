@@ -34,8 +34,9 @@ def _(mo):
 
     Change the design on the left of each tab and the numbers below follow. Start from one of the three design options, then move the sliders.
 
-    - Tabs marked **⟳** change the geometry, mass or sweep: they need a new AVL airspeed sweep (about a minute for 22 speeds on 16 cores; each geometry is cached, so going back to one is instant).
+    - Tabs marked **⟳** change the geometry, mass or sweep. With the **fast model** (the default) that is one coarse AVL run and about a second per change; power is within about 0.5% of the full sweep (`docs/plans/fast-performance.md`). Switch to the **full AVL sweep** to check a design against the numbers in the summary: about a minute for 22 speeds on 16 cores, cached for each geometry.
     - The other tabs (propulsion, battery and mission) only change how the sweep is used, so they update at once.
+    - The three options are compared through the same model as this design, so a difference comes from the design, not the model.
 
     Drag is the itemised build-up of `mace2_drag.py` with tripped polars on the cell-covered surfaces, as in `aircraft_performance_summary.md`. Shaded bands are the low-high drag range.
     """)
@@ -164,37 +165,47 @@ def _(control_panel, geometry_stats, mo, planform, preset):
 
 @app.cell
 def _(mo):
+    FAST, FULL = "Fast model (about 1 s)", "Full AVL sweep"
+    model = mo.ui.radio([FAST, FULL], value=FAST, label="Performance from", inline=True)
     run = mo.ui.run_button(label="Run AVL sweep", kind="success")
-    return (run,)
+    return FULL, model, run
 
 
 @app.cell
-def _(craft, design, md, mo, os_cpus, pd, run):
-    # the committed sweep for an unchanged option, otherwise the cache, otherwise
-    # the fast model until the button runs the full AVL sweep
-    _match = next((k for k, o in md.OPTIONS.items() if o.aero_key() == design.aero_key()), None)
+def _(FULL, craft, design, md, mo, model, os_cpus, pd, run):
+    # fast model by default; the full sweep is the committed one for an unchanged
+    # option, otherwise the cache, otherwise AVL when the button is pressed
     _n = len(md.speeds(design))
     sweep_button = None
-    if _match is not None:
-        sweep_df = pd.read_csv(md.OPTION_SWEEPS[_match])
-        sweep_note = f"Aerodynamics as {_match}: using its committed sweep, `{md.OPTION_SWEEPS[_match].name}`."
+    if model.value != FULL:
+        sweep_df = md.fast_sweep(craft)
+        sweep_note = (
+            "**Fast model**: one coarse AVL run, then every speed from the linear model; "
+            "power within about 0.5% of the full sweep, alpha within about 1.5°, and points "
+            "at the stall edge may be dropped (docs/plans/fast-performance.md)."
+        )
     else:
-        sweep_df = md.cached_sweep(craft)
-        sweep_note = "Using the cached sweep for this geometry."
-        if sweep_df is None and not run.value:
-            sweep_df = md.fast_sweep(craft)
-            sweep_note = (
-                "**Fast model**: one coarse AVL run, power within about 0.5% of the full "
-                f"sweep (docs/plans/fast-performance.md). The full sweep, {_n} speeds, takes "
-                f"about {max(10, round(_n * 50 / os_cpus))} s on {os_cpus} cores."
-            )
-            sweep_button = run
-        elif sweep_df is None:
-            with mo.status.progress_bar(
-                total=_n, title="Running AVL", subtitle=f"{_n} speeds, {os_cpus} at a time", remove_on_exit=True
-            ) as _bar:
-                sweep_df = md.sweep(craft, progress=_bar.update)
-            sweep_note = "Ran a new AVL sweep; it is cached for next time."
+        _match = next((k for k, o in md.OPTIONS.items() if o.aero_key() == design.aero_key()), None)
+        if _match is not None:
+            sweep_df = pd.read_csv(md.OPTION_SWEEPS[_match])
+            sweep_note = f"**Full AVL sweep**: aerodynamics as {_match}, using its committed sweep, `{md.OPTION_SWEEPS[_match].name}`."
+        else:
+            sweep_df = md.cached_sweep(craft)
+            sweep_note = "**Full AVL sweep**: using the cached sweep for this geometry."
+            if sweep_df is None and not run.value:
+                sweep_df = md.fast_sweep(craft)
+                sweep_note = (
+                    "**No full sweep for this geometry yet; showing the fast model.** "
+                    f"The full sweep, {_n} speeds, takes about {max(10, round(_n * 50 / os_cpus))} s "
+                    f"on {os_cpus} cores."
+                )
+                sweep_button = run
+            elif sweep_df is None:
+                with mo.status.progress_bar(
+                    total=_n, title="Running AVL", subtitle=f"{_n} speeds, {os_cpus} at a time", remove_on_exit=True
+                ) as _bar:
+                    sweep_df = md.sweep(craft, progress=_bar.update)
+                sweep_note = "**Full AVL sweep**: ran a new one; it is cached for next time."
     return sweep_button, sweep_df, sweep_note
 
 
@@ -214,12 +225,13 @@ def _(craft, md, sweep_df):
 
 
 @app.cell
-def _(md, pd):
-    # the three options as committed, for comparison
+def _(FULL, md, model, pd):
+    # the three options for comparison, through the same model as this design:
+    # the fast model, or the committed full sweeps
     baselines = {}
     for _name, _opt in md.OPTIONS.items():
         _bm = md.build(_opt)
-        _sw = pd.read_csv(md.OPTION_SWEEPS[_name])
+        _sw = pd.read_csv(md.OPTION_SWEEPS[_name]) if model.value == FULL else md.fast_sweep(_bm)
         baselines[_name] = dict(craft=_bm, sweep=md.with_power(_bm, _sw), mission=md.mission(_bm, _sw))
     return (baselines,)
 
@@ -250,7 +262,7 @@ def _():
 
 
 @app.cell
-def _(METRICS, baselines, mo, preset, result, sweep_button, sweep_note):
+def _(METRICS, baselines, mo, model, preset, result, sweep_button, sweep_note):
     def _range(key, sub, fmt):
         lo, hi = metric(result["low"], key, sub), metric(result["high"], key, sub)
         if lo is None or hi is None:
@@ -279,6 +291,7 @@ def _(METRICS, baselines, mo, preset, result, sweep_button, sweep_note):
     mo.vstack(
         [
             mo.md("## Performance"),
+            model,
             mo.md(f"<small>{sweep_note}</small>"),
             *([sweep_button] if sweep_button is not None else []),
             mo.hstack([_card(*m) for m in METRICS], wrap=True, widths="equal"),
@@ -405,6 +418,7 @@ def _(mo, powered, result):
             "Sweep data": mo.ui.table(powered[_cols].round(5), selection=None, pagination=False, show_download=True),
             "Assumptions": mo.md(
                 """
+- The fast model trims AVL once (6x8 vortices per surface, five CLs from 0 to 1.6, lift slopes at the geometric mean of the sweep's speeds) and interpolates the strip loads in CL; the full sweep runs AVL at every speed with 12x20 vortices. The summary uses the full sweep.
 - Cells are 130 mm square; the wing and tailplane are covered, so their profile drag uses the tripped polars (SG6041T, SD8020T2). The fins use the clean SD8020.
 - Profile drag interpolates the UIUC tables (no extrapolation). Speeds where a strip's cl is above the data, or its Re below it, have no drag prediction and are left out of the mission numbers (grey in the chart). Re above the data uses the highest-Re table.
 - Mass is a point mass you set: it does not follow the span or battery. Drag items scale with the pod, booms, junctions and control surfaces as in `mace2_drag.py`.
