@@ -1,9 +1,9 @@
 ---
-state: needs-check
-code: branch
-next: "User: look over the three notebooks (marimo edit examples/solar_plane/mace0/<name>_m.py), then merge"
+state: done
+code: main
+next: "Nothing: merged to main 2026-12-09"
 updated: 2026-12-09
-where: "branch performance-notebooks"
+where: "main"
 ---
 
 # Notebooks: how the performance prediction works, and MACE0 measured against it
