@@ -9,7 +9,7 @@ issue = 2
 status = "Now"
 next = "User: confirm the real props and motors, then revisit the MACE0 efficiency gap"
 where = "main"
-items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "plans/propulsion-model", "tasks/propulsion-hardware"]
+items = ["plans/performance-pipeline-fixes", "tasks/polar-fitting", "plans/propulsion-model", "tasks/propulsion-hardware", "tasks/performance-notebooks"]
 
 [[stream]]
 name = "Drag build-up and MACE0 flight tests"
