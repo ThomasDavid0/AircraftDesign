@@ -158,15 +158,16 @@ def _(mo):
 
 
 @app.cell
-def _(aircraft, mo, pd):
+def _(aircraft, mo, np, pd):
+    _y = np.linspace(0, 1, 201)
     _rows = []
     for _c in aircraft.components:
         for _w in _c.wings:
             for _i, _p in enumerate(_w.panels):
                 _rows.append(dict(
                     wing=_w.name, panel=_i,
-                    position=f"({(_c.offset + _w.offset).x[0]:.2f}, {(_c.offset + _w.offset).y[0]:.2f}, {(_c.offset + _w.offset).z[0]:.2f})",
-                    span_m=_p.b, area_m2=_p.S * (2 if _p.sym else 1), root_chord_m=_p.C(0), tip_chord_m=_p.C(1),
+                    wing_position=f"({(_c.offset + _w.offset).x[0]:.2f}, {(_c.offset + _w.offset).y[0]:.2f}, {(_c.offset + _w.offset).z[0]:.2f})",
+                    span_m=_p.b, area_m2=np.trapezoid(_p.C(_y), _y) * _p.b * (2 if _p.sym else 1), root_chord_m=_p.C(0), tip_chord_m=_p.C(1),
                     mirrored=_p.sym, airfoils=", ".join(a.name for a in _p.airfoils.values()),
                     surface=_p.surface.name, control=_p.control.name if _p.control else "",
                 ))
@@ -184,18 +185,19 @@ def _(aircraft, mo, pd):
 
 
 @app.cell
-def _(aircraft, mace0, make_subplots, style):
-    _f = make_subplots(rows=1, cols=2, column_widths=[0.55, 0.45], specs=[[{"type": "scene"}, {"type": "xy"}]],
-                       subplot_titles=("MACE0 as AVL sees it", "Solar cells on the wing (one side)"))
+def _(aircraft, go, mace0, mo, style):
+    _f = go.Figure()
     for _t in aircraft.plot().data:
         _t.showlegend = False
-        _f.add_trace(_t, 1, 1)
-    for _t in mace0.main_wing.plot().data:
-        _t.showlegend = False
-        _f.add_trace(_t, 1, 2)
-    _f.update_scenes(aspectmode="data", camera=dict(eye=dict(x=-1.2, y=-1.2, z=0.9)))
-    _f.update_yaxes(scaleanchor="x", row=1, col=2)
-    style(_f, height=460)
+        _f.add_trace(_t)
+    style(_f, "MACE0 as AVL sees it (x aft, y right, z up)", height=480)
+    _f.update_scenes(aspectmode="data", camera=dict(eye=dict(x=-1.6, y=-1.6, z=1.1)))
+    _s = mace0.main_wing.plot()
+    _s.update_layout(template="simple_white", height=300, showlegend=False,
+                     title=dict(text=f"The {mace0.main_wing.npanels} solar cells on the wing", x=0.01, font=dict(size=15)),
+                     margin=dict(l=40, r=20, t=50, b=40))
+    _s.update_yaxes(scaleanchor="x")
+    mo.vstack([_f, _s])
     return
 
 
@@ -279,7 +281,7 @@ def _(
     (WORKSPACE / "geom.avl").write_text("\n".join(geom_lines))
     for _f in ("total", "strip"):
         (WORKSPACE / f"{_f}_forces_{_case}.out").unlink(missing_ok=True)
-    avl_console = run_avl(
+    run_avl(
         [
             "load geom.avl", "oper", f"a c {cl_req}", *aircraft.trim_commands(), f"N {_case}", "x",
             f"ft total_forces_{_case}.out", f"fs strip_forces_{_case}.out", " ", "QUIT",
@@ -422,7 +424,9 @@ def _(aircraft, mo, section):
         "the polars were measured at: the elliptical wing tips and the smallest tail strips. Their $c_d$ is "
         "taken from the lowest table and the point is flagged `re_below_range` (and `valid` False). Profile "
         "drag rises as Re falls, so this underestimates their drag a little; on this small an area it is a "
-        "small error, but the flag is carried to the sweep and to the mission step (step 11)."
+        "small error, but the flag is carried to the sweep and to the mission step (step 11).\n\n"
+        "AVL's strip induced drag goes negative at the very tip, where the tip vortex turns the local flow "
+        "upward; only the sum over the span has a physical meaning."
     )
     return
 
@@ -814,11 +818,16 @@ def _(
         mo.md(
             f"""
     Per-prop thrust in level flight is only {_T.min() / 2:.1f}–{_T.max() / 2:.1f} N. The momentum prop keeps
-    a near-constant efficiency because it assumes the prop is matched to every point; the APC table
-    prop, at the same thrust, is underloaded at low speed and its efficiency drops. The dashed motor is
-    an **illustrative** catalogue-class motor, not MACE0's: it shows how a real motor's no-load current
-    $I_0$ costs a large share of the power when the shaft power is small, which a fixed factor can't
-    show. That matters for the MACE0 efficiency gap (comparison notebook).
+    a near-constant efficiency, about {_mom.eta_prop.mean():.2f}, because it assumes the prop is matched to every
+    point. APC's 12×6E table at the same thrust gives {_tab.eta_prop.min():.2f}–{_tab.eta_prop.max():.2f}: a 12-inch
+    prop is lightly loaded at these thrusts, and APC's blade-element figures charge more for that than the
+    momentum model's fixed profile efficiency does. With the table prop the overall efficiency would be about
+    {(_tab.eta_prop * 0.85).mean():.2f} rather than {(_mom.eta_prop * _mom.eta_motor).mean():.2f}.
+
+    The dashed motor is **illustrative** (catalogue-class numbers, not MACE0's motor). Its efficiency falls as the
+    shaft power falls, because the no-load current $I_0$ is a fixed loss; how far it falls depends on the real
+    motor's Kv, Rm and I0. A fixed factor can't show this, and it matters for the MACE0 efficiency gap
+    (comparison notebook).
             """
         ),
     ])
