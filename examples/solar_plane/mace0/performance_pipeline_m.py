@@ -150,7 +150,9 @@ def _(mo):
     a **surface condition**, which says which of the airfoil's polars its profile drag comes from.
 
     MACE0's wing is a `SolarWing`: a straight inner panel and an elliptical outer panel, sized to carry
-    a whole number of 0.13 m solar cells. A wing covered in cells gets the `tripped` surface condition
+    a whole number of 0.13 m solar cells. The 0.29 m chord takes two cells with 15 mm clear at each
+    edge, so the inner panel has two cells per row and the elliptical panel, narrower than that from
+    its root, one. A wing covered in cells gets the `tripped` surface condition
     (the UIUC SG6041 polar measured with a zig-zag trip), because the cell edges are unlikely to let the
     flow stay laminar. The tails are clean SD8020. Axes are AVL's: x aft, y right, z up.
     """)

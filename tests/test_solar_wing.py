@@ -118,3 +118,18 @@ def test_points_only_above_the_re_range_are_kept(aircraft, capsys):
     assert summary["high_re_speeds"] == [25.0, 26.0, 27.0, 28.0, 29.0, 30.0]
     assert "Re above polar data" in out
     assert 30 in summary["endurance_no_sun"]
+
+
+def test_straight_to_elliptical_places_two_cells_per_row_on_the_inner_panel():
+    from collections import Counter
+
+    from acdesign.airfoils import Airfoil
+    from acdesign.solar_wing import SolarWing
+
+    sw = SolarWing.straight_to_elliptical("mace0", 19, 18, 2, Airfoil.local("SG6041"))
+    assert sw.wing.C(0) == approx(0.29)  # two 0.13 m cells and 15 mm at each edge
+    rows = Counter(y for _, y in SolarWing.place_panels(sw.wing, chord_gap=sw.chord_gap))
+    inner_end = sw.wing.panels[0].b / 2
+    assert all(n == 2 for y, n in rows.items() if y + 0.13 <= inner_end)
+    assert all(n == 1 for y, n in rows.items() if y + 0.13 > inner_end)
+    assert sw.npanels == 2 * sum(rows.values()) == 50
