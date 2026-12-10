@@ -454,7 +454,7 @@ def planform(m: Mace2, colour: str = "#1f6fb4"):
                 hoverinfo="skip", showlegend=False,
             ))
         cx, cy = [], []
-        for c, s in SolarWing.place_panels(sw.wing, sw.flap_w, sw.aileron_w, sw.gap):
+        for c, s in SolarWing.place_panels(sw.wing, sw.flap_w, sw.aileron_w, sw.gap, sw.chord_gap):
             for side in (1, -1):
                 y0, y1 = sorted((side * s, side * (s + pw)))
                 cx += [y0, y1, y1, y0, y0, None]

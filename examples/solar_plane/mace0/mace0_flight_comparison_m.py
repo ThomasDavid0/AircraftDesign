@@ -726,7 +726,7 @@ def _(
     band(_f, _p.u, _p.power * _s, _p.power_low * _s, _p.power_high * _s, MODEL, "Prediction scaled to altitude", 1, 1)
     _f.add_trace(go.Scatter(x=_kb.V, y=_kb.P, mode="lines+markers", name="Kenya, median and IQR", line=dict(color=SEP),
                             error_y=dict(type="data", symmetric=False, array=_kb.P75 - _kb.P, arrayminus=_kb.P - _kb.P25)), 1, 1)
-    _solar = {"Model: 32 × 2.5 W": main_wing.solar_power, "UK August, in flight": float(powered.P_solar.median()),
+    _solar = {f"Model: {main_wing.npanels} × {main_wing.cell_power} W": main_wing.solar_power, "UK August, in flight": float(powered.P_solar.median()),
               "Kenya, in flight": float(kenya.P_solar.median())}
     _f.add_trace(go.Bar(x=list(_solar), y=list(_solar.values()), marker_color=[MODEL, AUG, SEP], showlegend=False,
                         text=[f"{v:.0f} W" for v in _solar.values()], textposition="outside"), 1, 2)
@@ -740,8 +740,10 @@ def _(
     mo.vstack([_f, mo.md(
         f"Kenya power is about **{kenya_ratio:.2f}×** the scaled prediction over {_kb.V.min():.0f}–{_kb.V.max():.0f} m/s "
         "EAS: the same order as the UK gap, with an unknown mass and a whole hour of climbs and turns in it. "
-        "The solar input matches the model's 80 W in the UK and is well above it in Kenya's sun: the 2.5 W per "
-        "cell is a site and season figure, not a constant."
+        f"The model's {main_wing.solar_power:.0f} W ({main_wing.npanels} cells × {main_wing.cell_power} W) is close to "
+        f"the in-flight solar in Kenya and about {main_wing.solar_power / _solar['UK August, in flight']:.1f}× the UK August "
+        f"figure ({_solar['UK August, in flight'] / main_wing.npanels:.1f} W per cell): the 2.5 W per cell is a site and "
+        "season figure, not a constant."
     )])
     return kenya_ratio, solar
 
@@ -756,6 +758,7 @@ def _(mo):
 
 @app.cell
 def _(drag_gaps, fitted_calibration, freewheel, gap, kenya_ratio, mo, pd, solar):
+    _model_solar = next(v for k, v in solar.items() if k.startswith("Model"))
     _rows = [
         ("Cruise drag, props folded (Sep glides, C_L 0.15–0.40)", "agree",
          f"flight − prediction {drag_gaps['Sep, vane α']:+.4f} (vane), {drag_gaps['Sep, kinematic α']:+.4f} (kinematic); "
@@ -774,7 +777,8 @@ def _(drag_gaps, fitted_calibration, freewheel, gap, kenya_ratio, mo, pd, solar)
          f"flown {gap.eta_flown:.2f} ({gap.eta_flown_drag_low:.2f}–{gap.eta_flown_drag_high:.2f} over the drag range), model {gap.eta_model:.2f}; "
          f"installed factor {gap.installed_factor:.2f}; worst at low thrust. Placeholder propulsion"),
         ("Power at altitude (Kenya, V1)", "disagree, rough", f"{kenya_ratio:.2f}× the scaled prediction; mass unknown"),
-        ("Solar input", "agree in the UK", f"{solar['UK August, in flight']:.0f} W in flight against 80 W; {solar['Kenya, in flight']:.0f} W in Kenya"),
+        ("Solar input", "agree in Kenya, high for the UK",
+         f"model {_model_solar:.0f} W; in flight {solar['Kenya, in flight']:.0f} W in Kenya, {solar['UK August, in flight']:.0f} W in the UK in August"),
     ]
     mo.vstack([
         mo.ui.table(pd.DataFrame(_rows, columns=["what", "verdict", "numbers"]), selection=None,

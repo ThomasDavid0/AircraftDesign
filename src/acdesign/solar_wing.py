@@ -32,6 +32,7 @@ class SolarWing:
     flap_w: float = 0.0
     aileron_w: float = 0.0
     gap: float = 0.02
+    chord_gap: float | None = None  # chordwise clearance, see place_panels
 
     def data(self):
         return {
@@ -130,8 +131,9 @@ class SolarWing:
         bc = pw + 0.05
         """
 
-        C = ncols * pw + 0.03
-        Cm = pw + 0.03  # min chord at end of panels
+        chord_gap = 0.015  # at the leading and trailing edges, 0.03 m in all
+        C = ncols * pw + 2 * chord_gap
+        Cm = pw + 2 * chord_gap  # min chord at end of panels
         Ym = 0.5 * nrows2 * pw  # end of panels
 
         b2 = np.sqrt(4 * Ym**2 / (1 - Cm**2 / (4 * C**2)))
@@ -150,10 +152,11 @@ class SolarWing:
 
         return SolarWing(
             wing,
-            len(SolarWing.place_panels(wing)) * 2,
+            len(SolarWing.place_panels(wing, chord_gap=chord_gap)) * 2,
             flap_w=0,
             aileron_w=0,
             gap=0.03,
+            chord_gap=chord_gap,
         )
 
     @staticmethod
@@ -163,8 +166,24 @@ class SolarWing:
 
     @staticmethod
     def place_panels(
-        wing: Wing, flap_w: float = 0, aileron_w: float = 0, gap: float = 0.03
+        wing: Wing,
+        flap_w: float = 0,
+        aileron_w: float = 0,
+        gap: float = 0.03,
+        chord_gap: float | None = None,
     ):
+        """Whole cells on the right half of the wing, as (x, y) of each cell's
+        leading, inboard corner. Rows of cells run spanwise from y = gap, with a
+        2 * gap joint at the fuselage; each row holds as many cells as fit between
+        its leading and trailing edges at the row's outboard end.
+
+        chord_gap is the chordwise clearance at the leading edge and ahead of the
+        trailing edge or control surface, so a row needs
+        n * pw + chord_gap + max(control_w, chord_gap) of chord. Without it the
+        leading-edge clearance is gap and cells may run 0.01 m into the trailing
+        clearance gap + max(control_w, gap): the rule the MACE2 options were
+        sized with.
+        """
         y0 = gap
         panels = []
         fus_joint_added = False
@@ -179,21 +198,23 @@ class SolarWing:
             panel_id = wing.get_panel(y0 + pw, from_distance=True)[0]
 
             # Flap on all panels except last, aileron on last panel only
-            control_w = gap + max(
-                flap_w if panel_id < len(wing.panels) - 1 else aileron_w, gap
-            )
+            control_w = flap_w if panel_id < len(wing.panels) - 1 else aileron_w
 
             # Calculate usable chord and number of panels that fit
             chord = wing.C(y0 + pw, from_distance=True)
-
-            usable_chord = chord - control_w + 0.01
+            if chord_gap is None:
+                le_gap = gap
+                usable_chord = chord - (gap + max(control_w, gap)) + 0.01
+            else:
+                le_gap = chord_gap
+                usable_chord = chord - chord_gap - max(control_w, chord_gap) + 1e-9
             ncols = int(usable_chord // pw)
 
             if ncols <= 0:
                 break
 
             # Place solar panels in this row
-            x0 = wing.le(y0 + pw, from_distance=True) + gap
+            x0 = wing.le(y0 + pw, from_distance=True) + le_gap
 
             for i in range(ncols):
                 panels.append((x0 + i * pw, y0))
@@ -264,7 +285,9 @@ class SolarWing:
             col=col,
         )
 
-        panels = SolarWing.place_panels(self.wing, self.flap_w, self.aileron_w, self.gap)
+        panels = SolarWing.place_panels(
+            self.wing, self.flap_w, self.aileron_w, self.gap, self.chord_gap
+        )
         
         # Plot solar panels on right side
         for x0, y0 in panels:
