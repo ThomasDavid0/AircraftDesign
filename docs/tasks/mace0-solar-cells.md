@@ -1,9 +1,8 @@
 ---
-state: needs-check
-code: branch
-next: "User: check the 50-cell layout against the real wing, then merge mace0-solar-cells"
+state: done
+code: main
+next: "Nothing; merged to main 2026-12-10 after the user confirmed 50 cells matches the wing"
 updated: 2026-12-10
-where: "branch mace0-solar-cells"
 ---
 
 # MACE0 solar cell layout
