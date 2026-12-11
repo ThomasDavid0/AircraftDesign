@@ -34,3 +34,11 @@ status = "Later"
 next = "Restarts when F3A design work resumes"
 where = "examples/f3a"
 items = ["tasks/f3a-avl-model"]
+
+[[stream]]
+name = "Mission model"
+issue = 6
+status = "Now"
+next = "User: answer the plan's open decisions (in-flight decisions, logged signals, field setup, test aircraft); then phase 1, the log reader and PerformanceModel"
+where = "branch mission-model"
+items = ["plans/mission-model"]
