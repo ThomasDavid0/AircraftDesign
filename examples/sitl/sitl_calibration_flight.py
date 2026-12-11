@@ -146,6 +146,7 @@ def main():
     args.out.mkdir(exist_ok=True)
     dest = args.out / f"sitl_calibration_{time.strftime('%Y%m%d_%H%M%S')}.bin"
     shutil.copy(logs[-1], dest)
+    shutil.rmtree(run)
     print(f"log: {dest} ({dest.stat().st_size / 1e6:.0f} MB)")
 
 
