@@ -39,6 +39,6 @@ items = ["tasks/f3a-avl-model"]
 name = "Mission model"
 issue = 6
 status = "Now"
-next = "Agent: phase 1, the log reader and PerformanceModel (MACE0 and SITL); user: confirm field setup and test aircraft"
+next = "User: look at phase 1 (results in the plan); then agent: phase 2, the mission simulator; user: confirm field setup and test aircraft"
 where = "branch mission-model"
 items = ["plans/mission-model"]

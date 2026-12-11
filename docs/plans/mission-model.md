@@ -1,7 +1,7 @@
 ---
-state: ready
-code: none
-next: "Agent: phase 1, the log reader and PerformanceModel; user: field setup and test aircraft still to confirm"
+state: needs-check
+code: branch
+next: "User: look at phase 1 (results in the plan, branch mission-model); then agent: phase 2, the mission simulator"
 updated: 2026-12-11
 where: "branch mission-model"
 ---
@@ -149,6 +149,72 @@ since the simulator is cheap.
 
 Phases 1 to 3 are a thin slice end to end before they are made thorough: replaying
 a flown flight exercises the model, the simulator and the live tool together.
+
+## Phase 1 results (2026-12-11)
+
+Built on branch `mission-model`:
+
+- `acdesign.flightlog`: `FlightLog` reads ArduPilot `.bin` logs with pymavlink
+  (the new `flight` extra), only the message types needed, cached outside the
+  repo (ACDESIGN_CACHE, default ~/.cache/acdesign). A 100 MB log takes 9-15 s
+  the first time. `flight_state` puts the signals on one 10 Hz time base, with
+  density from the logged static pressure and ISA temperature and true airspeed
+  from the logged (equivalent) airspeed. `estimate_airspeed_scale` fits the
+  pitot scale from the wind triangle. `steady_windows` cuts glides and steady
+  powered flight into 8 s windows with their energy rate.
+- `acdesign.performance.model.PerformanceModel`: drag polar and propulsion map
+  at low/likely/high, battery power with flags (CL and Re range, stall margin,
+  propulsion feasible, gliding with the motor off), vectorised (a million points
+  in 0.4 s), saved as JSON.
+- `acdesign.performance.fit`: `model_from_prediction` (table polar from the
+  sweeps, with the profile drag's Re exponent fitted where two sweeps overlap,
+  and the propulsion system tabulated), `model_from_flight` (quadratic polar
+  from glides, momentum propulsion from powered windows, ends from a bootstrap),
+  `compare` and `binned` for measured against model.
+- `examples/solar_plane/mace0/mace0_model.py` makes the predicted model
+  (committed as `mace0_predicted.json`), and the flight and hybrid models from
+  the local logs (`MACE0_LOGS` in `.env`; saved to the excluded
+  `flight_test_data/`). `examples/sitl/` flies a SITL calibration flight at a
+  4000 m site and fits it.
+
+MACE0, measured over model likely (sum over windows; fitted on the August glide,
+September glide and August thrust logs, checked on the Kenya log at 1800 m,
+density 1.03, which takes no part in the fit):
+
+| Model | Fit glides (CD) | Fit powered (power) | Kenya powered (power) |
+| --- | ---: | ---: | ---: |
+| Predicted | 0.83 | 1.52 | 1.70 |
+| Flight | 0.95 | 1.01 | 1.11 |
+| Hybrid (predicted polar, fitted propulsion) | 0.83 | 1.00 | 1.09 |
+
+- The predicted model is about 1.5x low in powered flight while its glide drag
+  is about 17% high: the gap is the propulsion (the known MACE0 efficiency gap,
+  tasks/propulsion-hardware.md). Fitted, the overall efficiency is 0.65 with
+  54 W at zero thrust with the motor running, and 12 W with the motor off.
+- The flight models fit the windows they were fitted to, but on Kenya they read
+  1.2-1.3x low at 11-13 m/s and within the band at 15-18 m/s.
+- The glide polar differs between flights more than its bootstrap band says
+  (August CD0 0.0225, k 0.012; September CD0 0.016, k 0.024). The band is
+  statistical only: the airspeed scale (1.03-1.07 between logs) is the largest
+  systematic error, as CD goes with about the inverse cube of it.
+- The 16 Kenya glide windows scatter from 0.1x to 1.9x the model and are not
+  usable (likely vertical air motion).
+
+SITL (4000 m site): glide CD from the energy balance and from the IMU forces
+agree within 2% (0.079 and 0.077), and the fitted polar matches the SITL glides
+within 1% in every airspeed bin. SITL's battery current is 50 A x throttle^2,
+not a propulsion model, so its propulsion fit stops at the efficiency bound and
+says so. It does not recover SIM_Plane's coefficients: the logged AOA is not
+the simulator's angle of attack.
+
+The model's ends take the polar end and the propulsion end together (high drag
+with low efficiency), so its band is wider than the sweeps', which add the two
+in quadrature: the predicted high end is +35% at 15 m/s against the sweep's +26%.
+
+Not in phase 1: the solar part of the model (phase 2, with the sun), reading
+`.tlog` telemetry (phase 3), CLmax from flight (the flight models take the
+predicted 0.63), and a weighted blend of prediction and flight beyond the
+hybrid model.
 
 ## Decisions
 

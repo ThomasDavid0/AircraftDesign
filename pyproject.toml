@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 examples = ["marimo>=0.20"]
+flight = ["pymavlink>=2.4.49"]
 
 [build-system]
 requires = ["hatchling"]
