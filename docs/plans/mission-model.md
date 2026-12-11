@@ -1,7 +1,7 @@
 ---
-state: needs-decision
+state: ready
 code: none
-next: "User: review the plan and answer the open decisions (in-flight decisions, logged signals, field setup, test aircraft)"
+next: "Agent: phase 1, the log reader and PerformanceModel; user: field setup and test aircraft still to confirm"
 updated: 2026-12-11
 where: "branch mission-model"
 ---
@@ -150,30 +150,39 @@ since the simulator is cheap.
 Phases 1 to 3 are a thin slice end to end before they are made thorough: replaying
 a flown flight exercises the model, the simulator and the live tool together.
 
-## Open decisions
+## Decisions
 
-1. **Decisions in flight**: which ones should the live tool support? Proposed:
-   battery at landing and time to turn back, best airspeed in the current wind,
-   whether the next leg or script can be flown, and an alarm when measured power
-   drifts from the model. Anything else (when to climb or descend, abort criteria)?
-2. **Logged signals**: is solar (MPPT) current logged separately from battery
-   current? Battery voltage and current, ArduPilot wind estimate, the angle of
-   attack vane, outside temperature? Phase 1 depends on this.
-3. **Field setup**: does the dashboard run on the Mission Planner laptop (Windows)
-   or a second laptop? Internet at the field?
-4. **Test aircraft**: which aircraft flies before the new year, and do we have its
-   geometry, prop and motor, or only its logs?
-5. **February campaign**: MACE2 only, or MACE0 too? Where (latitude, ground
-   height)? That sets the sun and forecast work.
-6. **Simulation fidelity**: proposed is our own kinematic simulator for planning
-   and optimisation, with SITL as a cross-check for scripted paths and the final
-   plan. Running everything in SITL is more faithful but slower to optimise over.
-7. **New dependencies**: pymavlink (logs and MAVLink), pvlib or our own sun
-   position code, and a dashboard library (proposed Plotly Dash, as plotly is
-   already in). Live and forecast code could be an optional extra like `examples`.
-8. **Where the code lives**: proposed `src/acdesign/flightlog/`,
-   `src/acdesign/mission/` and `src/acdesign/live/` in this repo, with each
-   aircraft's model and missions under `examples/`.
+Answered 2026-12-11:
+
+1. **Decisions in flight**: as proposed. Battery at landing and time to turn back,
+   best airspeed in the current wind, whether the next leg or script can be flown,
+   and an alarm when measured power drifts from the model.
+2. **Logged signals**: solar (MPPT) current, battery voltage and current, wind,
+   the angle of attack vane and temperature are thought to be in the `.bin` logs,
+   and probably in the telemetry too. Phase 1 checks this against a real log. The
+   live tool has to cope with telemetry carrying fewer signals, at lower rates,
+   than the `.bin` log.
+3. **Field setup**: to be confirmed. Both have to work: the dashboard on the
+   Mission Planner laptop (Windows) and on a second laptop, with no internet at
+   the field.
+4. **Test aircraft**: to be confirmed; its details will come. Phase 1 uses MACE0
+   and SITL meanwhile.
+5. **February campaign**: Chile, high up: takeoff at about 4000 m, climb to about
+   6000 m. Air density is about 0.82 kg/m³ at takeoff and 0.66 at 6000 m, so
+   takeoff, climb power and stall margins are all at altitude. The sun is high in
+   the southern summer, and it is cold at altitude, so battery temperature
+   matters. The exact site sets the forecasts.
+
+Proposed and going ahead unless you say otherwise:
+
+6. **Simulation fidelity**: our own kinematic simulator for planning and
+   optimisation, with SITL as a cross-check for scripted paths and the final plan.
+7. **New dependencies**: pymavlink (logs and MAVLink), pvlib for sun position and
+   clear-sky irradiance, Plotly Dash for the dashboard. Live and forecast code go
+   in an optional extra, like `examples`.
+8. **Where the code lives**: `src/acdesign/flightlog/`, `src/acdesign/mission/`
+   and `src/acdesign/live/` in this repo, with each aircraft's model and missions
+   under `examples/`.
 
 ## Related items
 
