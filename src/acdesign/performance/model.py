@@ -17,6 +17,10 @@ It is made of two parts, each at the three ends used across the library
   `MomentumPropulsion` (momentum theory and one overall efficiency, as fitted to
   flight data) or `TablePropulsion` (tabulated from a `PropulsionSystem`).
 
+Optionally it has a third part, the solar cells (`SolarArray`, see
+performance/solar.py): their area, efficiency at the three ends and their
+orientation, so the solar power changes with heading and bank against the sun.
+
 Models are saved to and loaded from JSON (`save`, `load`), with a `source`
 saying how they were made. See performance/fit.py for making them.
 """
@@ -30,6 +34,8 @@ import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
 from acdesign.atmosphere import ISA_LAPSE, ISA_RHO0, ISA_T0, Atmosphere, sutherland_viscosity
+
+from .solar import SolarArray
 
 G = 9.80665
 ENDS = ("low", "likely", "high")
@@ -210,7 +216,8 @@ class PerformanceModel:
     """Drag polar and propulsion map of one aircraft at the three ends.
 
     S is the reference area (m^2), chord the reference chord for Reynolds
-    numbers (m), cl_max the aircraft CL at which it stalls.
+    numbers (m), cl_max the aircraft CL at which it stalls. solar is the solar
+    cells, if it has any.
     """
 
     name: str
@@ -221,6 +228,7 @@ class PerformanceModel:
     polars: dict[str, Polar]
     propulsion: dict[str, PropulsionMap]
     source: dict = field(default_factory=dict)
+    solar: SolarArray | None = None
 
     def __post_init__(self):
         for part in ("polars", "propulsion"):
@@ -287,6 +295,15 @@ class PerformanceModel:
         m = self.mass if mass is None else mass
         return p["drag"] * p["airspeed"] / (m * G)
 
+    def solar_power(self, roll, pitch, yaw, sun: dict, end: str = "likely", albedo: float = 0.2):
+        """Solar power into the battery (W) at Euler angles (radians, yaw from
+        north) with the sun as MissionEnvironment.at gives it (sun_e, sun_n,
+        sun_u, dni, dhi, ghi); zero without cells or sun."""
+        if self.solar is None or "dni" not in sun:
+            return np.zeros(np.broadcast(np.asarray(roll), np.asarray(pitch), np.asarray(yaw)).shape)
+        d = np.stack([np.asarray(sun[k], float) for k in ("sun_e", "sun_n", "sun_u")], axis=-1)
+        return self.solar.power(roll, pitch, yaw, d, sun["dni"], sun["dhi"], sun["ghi"], albedo, end)
+
     def stall_speed(self, rho, mass=None, load_factor=1.0):
         m = self.mass if mass is None else mass
         return np.sqrt(2 * load_factor * m * G / (np.asarray(rho, float) * self.S * self.cl_max))
@@ -303,6 +320,7 @@ class PerformanceModel:
             polars={e: p.to_dict() for e, p in self.polars.items()},
             propulsion={e: p.to_dict() for e, p in self.propulsion.items()},
             source=self.source,
+            solar=None if self.solar is None else self.solar.to_dict(),
         )
 
     @staticmethod
@@ -310,6 +328,8 @@ class PerformanceModel:
         d = dict(d)
         d["polars"] = {e: _from_dict(p) for e, p in d["polars"].items()}
         d["propulsion"] = {e: _from_dict(p) for e, p in d["propulsion"].items()}
+        if d.get("solar") is not None:
+            d["solar"] = SolarArray.from_dict(d["solar"])
         return PerformanceModel(**d)
 
     def save(self, path: Path | str) -> Path:

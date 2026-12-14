@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from mace0 import aircraft, sweeps
+from mace0 import aircraft, main_wing, sweeps
 
 from acdesign.atmosphere import Atmosphere
 import acdesign.environment  # noqa: F401  (loads .env, for MACE0_LOGS)
@@ -32,6 +32,8 @@ from acdesign.flightlog import FlightLog, LogSetup, airspeed_calibration, flight
 from acdesign.performance.fit import binned, compare, model_from_flight, model_from_prediction
 from acdesign.performance.model import ENDS, PerformanceModel
 from acdesign.performance.propeller import INCH
+from acdesign.performance.solar import SolarArray
+from acdesign.solar_wing import pw
 
 HERE = Path(__file__).parent
 LOGS = Path(os.environ.get("MACE0_LOGS", HERE / "flight_test_data" / "logs"))
@@ -43,14 +45,27 @@ CHECK_LOGS = ["kenya_1.BIN"]
 N_PROPS, DIAMETER = 2, 12 * INCH
 
 
+# Solar cells: SolarWing.cell_power (2.5 W per 0.13 m cell at 1000 W/m^2) is the
+# likely efficiency, with +-10% ends assumed: the cells have not been measured.
+SOLAR_EFFICIENCY = main_wing.cell_power / (1000 * pw**2)
+SOLAR = SolarArray.from_solar_wing(
+    main_wing,
+    {"low": 1.1 * SOLAR_EFFICIENCY, "likely": SOLAR_EFFICIENCY, "high": 0.9 * SOLAR_EFFICIENCY},
+    source="SolarWing.cell_power 2.5 W per cell at 1000 W/m^2 (cells, curvature, MPPT and wiring together); "
+    "+-10% assumed, not measured",
+)
+
+
 def predicted_model() -> PerformanceModel:
     sw = [(Atmosphere.alt(alt), pd.read_csv(HERE / f"airspeed_sweep_{name}.csv")) for name, (alt, *_) in sweeps.items()]
-    return model_from_prediction(
+    model = model_from_prediction(
         aircraft,
         sw,
         source="mace0.py airspeed sweeps (airspeed_sweep_*.csv); propulsion is the placeholder 12x6 momentum "
         "model with a 0.80-0.88 motor factor; no electronics power",
     )
+    model.solar = SOLAR
+    return model
 
 
 def log_windows(name: str) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
@@ -114,6 +129,7 @@ def main():
         polars=predicted.polars,
         source=f"predicted polar; propulsion fitted to {', '.join(FIT_LOGS)}",
     )
+    flight.solar = hybrid.solar = SOLAR
     OUT.mkdir(exist_ok=True)
     flight.save(OUT / "mace0_flight.json")
     hybrid.save(OUT / "mace0_hybrid.json")
