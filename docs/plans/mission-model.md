@@ -1,7 +1,7 @@
 ---
-state: ready
+state: needs-check
 code: branch
-next: "Agent: phase 2, starting with the airspeed calibration warning, then environment, battery, .waypoints, simulator and feasibility"
+next: "User: check the phase 2 results and decide where FlightData/geometry changes go now those repos are frozen (decision 11); then agent: phase 3"
 updated: 2026-12-14
 where: "branch mission-model"
 ---
@@ -269,6 +269,127 @@ Not in phase 1: the solar part of the model (phase 2, with the sun), reading
 predicted 0.63), and a weighted blend of prediction and flight beyond the
 hybrid model.
 
+## Phase 2 results (2026-12-14)
+
+Built on branch `mission-model`, in `acdesign.mission` (with the `mission`
+extra, pvlib) and `acdesign.performance.solar`:
+
+- **Airspeed calibration warning** (decision 10, `flightlog.calibration`):
+  `airspeed_calibration` estimates a log's scale (true over logged, relative to
+  the logged airspeed even when the state already has a scale applied) and
+  `check_airspeed_calibration` checks the logs a model is fitted to: scale off 1
+  by more than 3%, wind-triangle rms above 1.5 m/s, logs more than 3% apart, and
+  windows whose scale was not estimated or not applied (more than 0.5% from the
+  estimate). `model_from_flight` takes the calibrations; the warnings go through
+  loguru and into `source["airspeed_calibration"]`. All four MACE0 logs trip the
+  scale check (glides 1.041, glides_crash 1.066, thrust 1.034, kenya_1 1.071), the
+  three fit logs disagree by more than 3%, and kenya_1's residual is 1.81 m/s.
+  The SITL log passes (1.001, 0.16 m/s). The fits do not change.
+- **Environment** (`mission.environment`): `isa` (standard atmosphere with a
+  temperature offset, hydrostatic pressure, as a `geometry.Air`), `WindProfile`
+  (wind against height and time, from forecast-style speeds and directions or
+  from a log's EKF wind; gives a `flightdata.WindModel`), `Sun` (pvlib position
+  and Ineichen clear-sky irradiance at the aircraft's height, tabulated, times a
+  cloud factor) and `MissionEnvironment` (gives a `flightdata.Environment` along
+  a trajectory). Frame: x east, y north, z up, flightdata's frame for a
+  north-facing `Origin`.
+- **Solar** (`performance.solar`): `SolarArray`, cell groups with a body-axis
+  normal, plane-of-array irradiance (isotropic sky, incidence modifier) times an
+  efficiency at the three ends, so the power changes with heading and bank.
+  `PerformanceModel.solar` holds it and saves it. MACE0's 50 cells come from its
+  `SolarWing` at `SolarWing.cell_power` (2.5 W per cell at 1000 W/m^2,
+  efficiency 0.148), with +-10% ends assumed.
+- **Battery** (`mission.battery`): open-circuit voltage per cell against charge
+  (typical LiPo and Li-ion curves, not measured on our packs) less I R, the
+  current for a power and the pack's limit, charging with an efficiency and
+  spilling when full, the reserve, and the resistance fitted from a log (MACE0:
+  0.017 ohm for the two packs together). No cold effects: no data.
+- **Missions** (`mission.waypoints`): `.waypoints` files and a log's uploaded
+  mission into legs (takeoff, waypoints with hold time, loiter turns, time,
+  unlimited and to altitude, speed changes, DO_JUMP, RTL, land); a scripted path
+  is a `Pattern` (duration or laps, airspeed, bank, height band).
+- **Simulator** (`mission.simulator`): point mass in time steps with line and
+  loiter guidance, crab into the wind, bank from the turn rate within the bank
+  limit, climbs cut back to what the propulsion can do, battery stepped on load
+  less solar; settings from ArduPlane parameters. Two ArduPlane behaviours
+  matter at altitude and are modelled: airspeed commands are equivalent
+  airspeed (22% more true airspeed at 4000 m), and loiter radii are scaled by
+  EAS2TAS^2 (NAVL1_LIM_BANK 0; SITL flew a 150 m loiter at 238 m at 4400 m).
+  Output as a `flightdata.State` and `Environment`.
+- **Feasibility** (`mission.feasibility`): the mission at low/likely/high, battery
+  at landing against the reserve, point of no return (energy left less reserve
+  against the energy to fly home into the wind and land), and per leg the climb
+  achieved against commanded, smallest stall margin and ground speed, propulsion
+  and battery in range.
+- **Replay** (`mission.replay`): the model along a logged flight as flown, solar
+  against the sun at the log's GPS time; and a log's mission flown again in the
+  simulator, compared item by item.
+- `PolynomialPropulsion` (power = idle + c1 T + c2 T^2), fitted with
+  `propulsion_kind="polynomial"`, for SITL, whose battery draws 50 A x
+  throttle^2 with thrust in proportion to throttle. The SITL model now matches
+  its powered windows within 1-2% (the momentum fit read 4-6x high). The
+  momentum fit stays the default for MACE0.
+
+**MACE0 replayed** (`examples/solar_plane/mace0/mace0_replay.py`; printed only,
+logs local): energy over the airborne part of each flight, measured against the
+hybrid model's likely (low-high in brackets), with the logs' airspeed scales
+applied:
+
+| Log | Load measured (Wh) | Model | Measured / model | Solar measured / clear sky |
+| --- | ---: | ---: | ---: | ---: |
+| glides (fit) | 153 | 146 (131-161) | 1.05 | 1.11 |
+| glides_crash (fit) | 74 | 69 (61-76) | 1.07 | 0.92 |
+| thrust (fit) | 97 | 105 (90-119) | 0.92 | 1.17 |
+| kenya_1 (check) | 123 | 121 (108-134) | 1.01 | 0.85 |
+| All | 446 | 441 (389-491) | 1.01 | 0.97 |
+
+- The load (propulsion and electronics, the battery monitors 0 and 1, which
+  read the load: on the ground in sun the packs charge while they read +0.2 A)
+  is predicted within 8% on every flight and within 1% on Kenya, which took no
+  part in the fit. Every flight is inside the low-high band. The predicted
+  model alone reads 1.47x low, as in phase 1.
+- Net battery energy (load less solar) is 205 Wh measured against 191 Wh
+  predicted over the four flights, 14 Wh (7%) more used than predicted; on
+  Kenya the solar nearly covers the load (-1.5 Wh measured, -25 Wh predicted),
+  so the error there is the solar's 22 Wh.
+- Solar: the 2.5 W per cell assumption with clear sky gives 0.97 of the measured
+  energy overall, 0.85-1.17 per flight. Clouds are not known for these flights,
+  so this does not yet separate the cells' efficiency from the weather.
+- mace_02_thrust's mission flown again in the simulator (its parameters, its EKF
+  wind, the sun at its time, the hybrid model) over items 3-70 in AUTO: 12.2 min
+  logged against 12.8 simulated, load 45.5 Wh logged against 43.1 simulated
+  (1.06), solar 15.1 against 14.5 Wh. Its battery capacity is not known
+  (BATT_CAPACITY 3300 mAh is less than Kenya drew from each pack); 2 x 5 Ah is
+  assumed, which only sets the state of charge.
+
+**SITL mission** (`examples/sitl/sitl_mission.py`, `sitl_mission.waypoints`,
+`sitl_mission_comparison.csv`): climb, legs at 18 and 24 m/s with a 100 m climb,
+three loiter turns, a 180 s loiter descending at 16 m/s and RTL at the 4000 m
+site in a 5 m/s westerly, flown in ArduPlane SITL and predicted with the SITL
+plane model fitted to the calibration flight. Over the items flown in AUTO
+before RTL: 12.6 min and 9.6 Wh in SITL, 13.2 min and 9.5 Wh predicted (SITL /
+predicted 1.01). From the second leg (the first starts where SITL's ground roll
+and eastward climb-out ended): 10.7 min in both, 8.4 against 8.3 Wh (1.02).
+Per item the energy agrees within 0-7% except the leg out of the timed loiter
+(0.39 against 0.46 Wh: the simulator leaves the circle at a different point).
+
+Not in phase 2: forecasts (phase 5), cold battery effects (no data), a measured
+open-circuit curve and capacity for the MACE0 packs, the solar cells' own
+efficiency against clouds, a takeoff ground roll, ArduPlane's TECS trading
+airspeed for height, and the loiter radius from NAVL1_LIM_BANK when it is set.
+
+Two things found on the way:
+
+- `FlightLog`'s cache could not be read back: ardupilot_log_reader's `Ardupilot`
+  recursed in `__getattr__` when unpickled. The cache now stores the parsed
+  messages; the library is fixed on ArdupilotLogReader branch `fix-pickle`
+  (pushed; the submodule here points at it; acdesign does not rely on it).
+- PyFlightCoach's geometry and FlightData repositories on GitHub are frozen
+  (rulesets block all branch creation and updates; "development continues
+  privately"). The ISA with an offset written for geometry's `Air` could not be
+  pushed, so it and the tabulated wind are in `acdesign.mission.environment`,
+  returning geometry and flightdata types. See decision 11.
+
 ## Decisions
 
 Answered 2026-12-11:
@@ -321,6 +442,14 @@ Proposed and going ahead unless you say otherwise:
     The warning goes through loguru and into the model's `source`, so a saved
     model says it. The live tool (phase 3) will run the same check on the
     flight in progress.
+
+Open:
+
+11. **PyFlightCoach changes** (2026-12-14): geometry and FlightData are frozen
+    on GitHub, so changes to them can't be pushed from here. Phase 3 planned
+    `.tlog` and live MAVLink reading into a `Flight` in FlightData. Where should
+    that go: the private repositories (and how this repo gets them), a fork, or
+    acdesign (`acdesign.flightlog`) for now? ArdupilotLogReader is not frozen.
 
 ## Related items
 

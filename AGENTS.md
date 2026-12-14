@@ -59,6 +59,10 @@ install takes their PyPI releases, at the floors in `pyproject.toml`.
   library, released to PyPI, and its floor raised in `pyproject.toml`.
 - The same libraries are also checked out in FCScoreDev; changes reach it
   through GitHub.
+- geometry and FlightData are frozen on GitHub (rulesets block new branches
+  and pushes; development continues privately), so changes to them can't be
+  pushed from here: ask the user (plans/mission-model.md decision 11).
+  ArdupilotLogReader is not frozen.
 
 ## Implementation conventions
 
