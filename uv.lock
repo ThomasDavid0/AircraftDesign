@@ -95,7 +95,7 @@ wheels = [
 
 [[package]]
 name = "ardupilot-log-reader"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "packages/ArdupilotLogReader" }
 dependencies = [
     { name = "numpy" },
@@ -490,7 +490,7 @@ wheels = [
 
 [[package]]
 name = "flightdata"
-version = "0.3.10"
+version = "0.3.11"
 source = { editable = "packages/FlightData" }
 dependencies = [
     { name = "numpy" },
@@ -996,7 +996,7 @@ wheels = [
 
 [[package]]
 name = "pfc-geometry"
-version = "0.2.24"
+version = "0.2.25"
 source = { editable = "packages/geometry" }
 dependencies = [
     { name = "numpy" },

@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: check the phase 2 results; merge and release geometry isa-air, FlightData wind-table and ArdupilotLogReader fix-pickle before main; then agent: phase 3"
+next: "User: check the phase 2 results; publish pfc-geometry 0.2.25 and flightdata 0.3.11 to PyPI (Actions off, no token), then agent raises the floors; then phase 3"
 updated: 2026-12-14
 where: "branch mission-model"
 ---
@@ -453,8 +453,12 @@ Proposed and going ahead unless you say otherwise:
     development" (2026-12-14, with the user's go-ahead). The ISA with an offset
     is now geometry's `Air.isa` (branch `isa-air`) and the wind table
     FlightData's `WindModel.table` (branch `wind-table`); both are pushed and
-    the submodules here point at them. Before this branch merges to `main` they
-    have to be merged, released to PyPI and their floors raised.
+    the submodules here point at them. Merged to their `main`s (2026-12-14):
+    ardupilot-log-reader 0.4.2 (the pickle fix) is on PyPI and its floor
+    raised; pfc-geometry 0.2.25 and flightdata 0.3.11 are merged with their
+    versions bumped but not published, because GitHub Actions is disabled on
+    both repositories and they have no PYPI_TOKEN secret. Their floors are
+    raised once they are on PyPI, before this branch merges to `main`.
 
 ## Related items
 
