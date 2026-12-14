@@ -1,8 +1,11 @@
 """Fit a performance model to a SITL calibration flight (sitl_calibration_flight.py).
 
 The SITL "plane" model is 2 kg with a 0.45 m^2 wing and a 0.24 m chord
-(libraries/SITL/SIM_Plane.h). Its battery current is 50 A x throttle^2, not a
-propulsion model, so the fitted propulsion only shows that the pipeline runs.
+(libraries/SITL/SIM_Plane.h). Its battery current is 50 A x throttle^2 with
+thrust in proportion to throttle, not a propulsion model, so the propulsion is
+fitted as a polynomial in thrust (PolynomialPropulsion) rather than with
+momentum theory. The model is saved as sitl_plane_model.json next to this
+script (a SITL output, committed) for sitl_mission.py.
 The glide drag is checked two ways: from the energy balance (what the fit uses)
 and from the IMU accelerations with the logged angle of attack.
 
@@ -17,6 +20,7 @@ import pandas as pd
 
 from acdesign.flightlog import FlightLog, LogSetup, airspeed_calibration, flight_state, steady_windows
 from acdesign.performance.fit import binned, compare, glide_points, model_from_flight
+from acdesign.performance.model import PerformanceModel
 
 HERE = Path(__file__).parent
 MASS, S, CHORD, CL_MAX = 2.0, 0.45, 0.24, 1.0  # CL_MAX: not measured, a placeholder
@@ -47,14 +51,20 @@ def main():
     model = model_from_flight(
         glides, powered, "SITL plane", MASS, S, CHORD, CL_MAX, N_PROPS, DIAMETER, source=f"fitted to {path.name}",
         airspeed_calibration=[cal],
+        propulsion_kind="polynomial",
+        max_power=float(state.power_prop.max()),
     )
     pol = model.polars["likely"]
     print(f"polar CD0 {pol.cd0:.4f}, k {pol.k:.4f}; CL {pol.cl_range[0]:.2f}-{pol.cl_range[1]:.2f}")
     pd.set_option("display.width", 200)
     for w in (glides, powered):
         print(binned(compare(model, w)).round(3).to_string(index=False))
-    out = model.save(path.with_suffix(".json"))
+    prop = model.propulsion["likely"]
+    print(f"propulsion: power = {prop.idle_power:.1f} + {prop.c1:.3f} T + {prop.c2:.4f} T^2 W "
+          f"(SIM_Plane: 12.6 V x 50 A x (T / 28 N)^2 = {12.6 * 50 / 28**2:.4f} T^2 at full charge)")  # fmt: skip
+    out = model.save(HERE / "sitl_plane_model.json")
     print(f"model: {out}")
+    return PerformanceModel.load(out)
 
 
 if __name__ == "__main__":
