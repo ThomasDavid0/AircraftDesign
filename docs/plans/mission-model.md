@@ -1,7 +1,7 @@
 ---
-state: needs-check
+state: ready
 code: branch
-next: "User: look at phase 1, now on PyFlightCoach (results in the plan, branch mission-model); then agent: phase 2, the mission simulator"
+next: "Agent: phase 2, starting with the airspeed calibration warning, then environment, battery, .waypoints, simulator and feasibility"
 updated: 2026-12-14
 where: "branch mission-model"
 ---
@@ -174,7 +174,7 @@ since the simulator is cheap.
 | Phase | What | Done when | Target |
 | --- | --- | --- | --- |
 | 1 | Log reader and segment extraction; `PerformanceModel` from prediction and from logs; save and load | MACE0 model from prediction and from its logs, predicted against measured power agrees within the stated range; a model fitted from a SITL log | before the new year |
-| 2 | Environment (atmosphere, wind, sun), battery, `.waypoints` reader, simulator, feasibility report | A past MACE0 flight replayed: predicted battery used against actual; a SITL mission predicted against the SITL log | before the new year |
+| 2 | Airspeed calibration warning (decision 10); environment (atmosphere, wind, sun), battery, `.waypoints` reader, simulator, feasibility report; the solar part of the model | A past MACE0 flight replayed: predicted battery used against actual; a SITL mission predicted against the SITL log | before the new year |
 | 3 | Live tool: MAVLink input (`.tlog` and live MAVLink into a `Flight`, in FlightData), replay, state estimate, forward prediction, residuals, dashboard | Runs against SITL through Mission Planner's mirror, then on the test aircraft's flights | first version before the new year |
 | 4 | MACE2: model from prediction, then fitted to the new-year test flights | MACE2 model with flight-narrowed ranges | January |
 | 5 | Forecasts, Monte Carlo, optimisation, SITL cross-check for scripted paths | Plan for a February mission with its feasibility and margins | January to February |
@@ -306,6 +306,21 @@ Proposed and going ahead unless you say otherwise:
    a `Flight`) goes into PyFlightCoach (2026-12-14).
 9. **Environment** (2026-12-14): the repo moves from the conda env to uv
    (Python 3.13, pandas 3), with the PyFlightCoach libraries as submodules.
+10. **Phase 1 accepted** (2026-12-14): the hybrid model (predicted polar,
+    propulsion fitted from flight) is the MACE0 model carried into phase 2. The
+    flight fits' low/high ends stay statistical only (the bootstrap); they are
+    not widened for systematic errors. Instead the code warns when the airspeed
+    calibration looks off, the largest systematic error found (CD goes with
+    about the inverse cube of the airspeed scale). To start with, warn when:
+    - the wind-triangle scale of a log differs from 1 by more than 3% (the
+      logged airspeed needs correcting; ARSPD_RATIO may be wrong);
+    - the wind-triangle rms residual is above 1.5 m/s (the scale is not well
+      determined: too little turning, gusty air or changing wind);
+    - the logs a model is fitted to disagree on the scale by more than 3%;
+    - a model is fitted without the scale having been estimated or applied.
+    The warning goes through loguru and into the model's `source`, so a saved
+    model says it. The live tool (phase 3) will run the same check on the
+    flight in progress.
 
 ## Related items
 
