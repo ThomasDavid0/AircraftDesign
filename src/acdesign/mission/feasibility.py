@@ -13,8 +13,8 @@ and checked:
   and the ground speed (the smallest on the leg: into the wind).
 
 The report has a row per leg and end (`legs`), one per end (`summary`), and
-whether the mission is feasible at each end. Monte Carlo over the model ranges
-and the forecast comes later (phase 5).
+whether the mission is feasible at each end. monte_carlo.py samples the model's
+parts between their ends and the forecast's members.
 """
 
 from dataclasses import dataclass, field
@@ -121,11 +121,13 @@ def leg_checks(run: SimResult, limits: FeasibilityLimits = FeasibilityLimits()) 
 
 def feasibility(
     sim: Simulator, legs, ends=ENDS, limits: FeasibilityLimits = FeasibilityLimits(), soc0: float = 1.0,
-    heading0: float = 0.0,
+    heading0: float = 0.0, t0: float = 0.0,
 ) -> FeasibilityReport:  # fmt: skip
+    """The mission flown at each end from the ground at t0 (s from the
+    environment's start)."""
     runs, summary, per_leg = {}, [], []
     for end in ends:
-        run = sim.run(legs, end, soc0, heading0)
+        run = sim.run(legs, end, soc0, heading0, t0=t0)
         runs[end] = run
         lg = leg_checks(run, limits)
         per_leg.append(lg)

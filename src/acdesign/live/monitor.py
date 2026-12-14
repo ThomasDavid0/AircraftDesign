@@ -19,9 +19,15 @@ puts its growing `Flight` through `flight_state` (as a log is) and works out:
   clear-sky model;
 - every `predict_every` seconds in its own thread, the forward prediction
   (predict.py): the simulator from the current state over the rest of the
-  mission, at most `horizon` seconds ahead, in the current wind and with the
-  sun cut by the measured over clear-sky solar power of the last five minutes
-  (the residual itself stays against the clear sky).
+  mission, at most `horizon` seconds ahead. Without a forecast, in
+  ArduPilot's wind of the last ten minutes and with the sun cut by the
+  measured over clear-sky solar power of the last five minutes, both held.
+  With a forecast (mission.forecast; a `Forecast`, a cached file, or "auto":
+  fetched or taken from the cache for the home site and the flight's time),
+  the forecast's wind, air and cloud ahead, with ArduPilot's wind and the
+  measured solar fraction now, the difference fading over `wind_tau` and
+  `cloud_tau` seconds ahead (forecast.blend_wind, blend_cloud). The residual
+  itself stays against the clear sky.
 
 `latest` is the newest of each, replaced whole (so other threads can read it).
 Nothing is sent to the aircraft.
@@ -46,6 +52,7 @@ from acdesign.flightlog.calibration import AirspeedCalibration, AirspeedLimits, 
 from acdesign.flightlog.state import estimate_airspeed_scale
 from acdesign.mission.battery import LI_ION, LIPO, Battery
 from acdesign.mission.environment import MissionEnvironment, Site, WindProfile
+from acdesign.mission.forecast import blend_cloud, blend_wind
 from acdesign.mission.replay import airborne, replay
 from acdesign.mission.simulator import SimSettings
 from acdesign.mission.waypoints import Mission, MissionItem, read_waypoints
@@ -268,8 +275,12 @@ class LiveMonitor:
 
     def __init__(self, source, aircraft: Aircraft, rate: float = 5.0, update_every: float = 1.0,
                  predict_every: float = 5.0, sim_dt: float = 2.0, residual_limits: ResidualLimits = ResidualLimits(),
-                 horizon: float = 2 * 3600.0):  # fmt: skip
+                 horizon: float = 2 * 3600.0, forecast=None, forecast_folder=None, wind_tau: float = 3600.0,
+                 cloud_tau: float = 1800.0):  # fmt: skip
         self.source, self.ac = source, aircraft
+        self.forecast = forecast  # Forecast, a path to a cached one, "auto" or None
+        self.forecast_folder, self.wind_tau, self.cloud_tau = forecast_folder, wind_tau, cloud_tau
+        self.fc: dict | None = None  # the forecast on the environment's time base
         self.rate, self.update_every, self.predict_every, self.sim_dt = rate, update_every, predict_every, sim_dt
         self.residual_limits = residual_limits
         self.horizon = horizon  # s, the forward prediction stops there
@@ -314,7 +325,33 @@ class LiveMonitor:
         site = Site(float(home.lat[0]), float(home.long[0]), float(home.alt[0]), "UTC", "home")
         self.env = MissionEnvironment(site, start, 12 * 3600.0, temperature_offset=self.ac.setup.temperature_offset,
                                       solar=self.ac.model.solar is not None)  # fmt: skip
+        if self.forecast is not None:
+            try:
+                self.fc = self._forecast(site, start)
+            except Exception as e:  # the prediction goes on without it
+                logger.error(f"no forecast: {e}")
+                self.latest = self.latest | dict(errors=self.latest.get("errors", []) + [f"forecast: {e}"])
         return self.env
+
+    def _forecast(self, site: Site, start: pd.Timestamp) -> dict:
+        """The forecast's wind, cloud and air on the environment's time base."""
+        from acdesign.mission.forecast import Forecast, get_forecast
+
+        fc = self.forecast
+        if isinstance(fc, str | Path) and str(fc) != "auto":
+            fc = Forecast.load(fc)
+        elif str(fc) == "auto":
+            past = start < pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=2)
+            # from three days before: clear hours to measure the weather model's clear sky against pvlib's
+            fc = get_forecast(site, start - pd.Timedelta(days=3), start + pd.Timedelta(hours=13),
+                              kind="historical" if past else "forecast", folder=self.forecast_folder)  # fmt: skip
+        self.forecast = fc
+        duration = min(12 * 3600.0, float((fc.times[-1] - start).total_seconds()))
+        member = "median" if fc.members > 1 else 0
+        out = dict(wind=fc.wind(start, duration, member), cloud=fc.cloud(start, duration, member),
+                   air=fc.air(start, duration, member), describe=fc.describe(), duration=duration)  # fmt: skip
+        logger.info(f"live prediction with the {out['describe']}")
+        return out
 
     def update(self) -> dict:
         """One pass: the flight so far through flight_state, the estimate, the
@@ -375,28 +412,41 @@ class LiveMonitor:
         with self._predict_lock:
             # the prediction's own environment: the current wind and the cloud seen; the monitor's stays clear sky
             env = copy.copy(self.env)
+            t_env = est["t"] - self._t_env0
             recent = state[state.t > state.t.iloc[-1] - 600].dropna(subset=["wind_e", "wind_n"]) if "wind_e" in state else []
+            measured_wind = None
             if len(recent) >= 20:
                 try:
-                    env.wind = WindProfile.from_state(recent, bin_height=100.0, min_samples=20)
+                    measured_wind = WindProfile.from_state(recent, bin_height=100.0, min_samples=20)
                 except ValueError:
                     pass
+            fc = self.fc if self.fc is not None and t_env <= self.fc["duration"] else None
+            if fc is not None:
+                env.wind = blend_wind(fc["wind"], measured_wind, t_env, self.wind_tau)
+                env.temperature_offset = fc["air"]["temperature_offset"]
+                env.sea_level_pressure = fc["air"]["sea_level_pressure"]
+            elif measured_wind is not None:
+                env.wind = measured_wind
             res = lt.get("residual") or {}
             measured = res.get("flight", {}).get("ratio") if res.get("ready") and res["flight"]["seconds"] > 300 else None
             if measured is not None and abs(measured - 1) < 0.02:
                 measured = None  # no different from the likely end
             cloud = 1.0
-            if env.sun is not None and res.get("ready"):
-                sr = res.get("last_300s", {}).get("solar_ratio", np.nan)
-                if np.isfinite(sr):
+            if env.sun is not None:
+                sr = res.get("last_300s", {}).get("solar_ratio", np.nan) if res.get("ready") else np.nan
+                env.sun = copy.copy(env.sun)
+                if fc is not None:
+                    env.sun.cloud = blend_cloud(fc["cloud"], sr, t_env, self.cloud_tau) if np.isfinite(sr) else fc["cloud"]
+                    cloud = float(env.sun.cloud(t_env))
+                elif np.isfinite(sr):
                     cloud = float(np.clip(sr, 0.05, 1.2))
-                    env.sun = copy.copy(env.sun)
                     env.sun.cloud = cloud
             settings = SimSettings.from_params(self.params(), dt=self.sim_dt, airspeed_scale=self.ac.setup.airspeed_scale,
                                                max_time=self.horizon)  # fmt: skip
             pred = forward_prediction(self.ac.model, self.ac.battery, env, settings, self.mission(), state, est,
                                       t_env=est["t"] - self._t_env0, mass=self.ac.mass, measured_ratio=measured)  # fmt: skip
             pred.cloud = cloud
+            pred.forecast = fc["describe"] if fc is not None else ""
         self.latest = self.latest | dict(prediction=pred)
         return pred
 

@@ -49,7 +49,8 @@ class Prediction:
     alarms: list[str] = field(default_factory=list)
     t: float = np.nan  # state time it is from
     seconds: float = np.nan  # how long it took
-    cloud: float = 1.0  # the fraction of the clear-sky sun it was run with
+    cloud: float = 1.0  # the fraction of the clear-sky sun it was run with, now
+    forecast: str = ""  # the forecast it was run with, and its age
 
 
 def _local(state: pd.DataFrame, home: g.GPS) -> tuple[np.ndarray, np.ndarray]:
@@ -86,7 +87,7 @@ def find_leg(legs: list, item: int, state: pd.DataFrame) -> int | None:
 
 def loiter_done(leg: Loiter, run: pd.DataFrame, x: np.ndarray, y: np.ndarray, settings: SimSettings) -> tuple[float, float]:
     """(turns, seconds) flown on the loiter circle in this run of the item."""
-    R = abs(leg.radius) * (ISA_RHO0 / run.rho.to_numpy() if settings.scale_loiter_radius else 1.0)
+    R = abs(leg.radius) * (ISA_RHO0 / run.rho.to_numpy() if settings.scale_loiter_radius and leg.scaled else 1.0)
     r = np.hypot(x - leg.x, y - leg.y)
     on = np.flatnonzero(np.abs(r - R) < 0.25 * R)
     if len(on) == 0:

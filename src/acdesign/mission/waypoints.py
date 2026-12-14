@@ -87,6 +87,7 @@ class Loiter:
     time: float | None = None
     to_alt: bool = False
     item: int = -1
+    scaled: bool = True  # ArduPlane's L1 loiter (radius x EAS2TAS^2); False for a path of fixed geometry
 
     @property
     def unlimited(self) -> bool:
@@ -109,8 +110,11 @@ class SetSpeed:
 @dataclass
 class Pattern:
     """A scripted path described by what matters for energy: flown for
-    `duration` s or `laps` circles at `airspeed` and `bank` (radians) within
-    a height band, about (x, y). Flown at the middle of the band."""
+    `duration` s or `laps` circles at `airspeed` (the EAS command) and `bank`
+    (radians) within a height band, about (x, y). Flown at the middle of the
+    band as circles of the radius the airspeed and bank give (fixed: a script
+    commands its geometry; set `radius_m` to give it instead), after which the
+    airspeed command stays the pattern's, as a script's would."""
 
     x: float
     y: float
@@ -122,14 +126,20 @@ class Pattern:
     laps: float | None = None
     name: str = "pattern"
     item: int = -1
+    radius_m: float | None = None  # m, negative anticlockwise; else from the airspeed and bank, clockwise
 
     @property
     def radius(self) -> float:
-        return self.airspeed**2 / (G * np.tan(self.bank))
+        return self.radius_m if self.radius_m is not None else self.airspeed**2 / (G * np.tan(self.bank))
 
     def as_loiter(self) -> Loiter:
         alt = (self.height_min + self.height_max) / 2
-        return Loiter(self.x, self.y, alt, self.radius, turns=self.laps, time=self.duration, item=self.item)
+        return Loiter(self.x, self.y, alt, self.radius, turns=self.laps, time=self.duration, item=self.item,
+                      scaled=False)  # fmt: skip
+
+    def as_legs(self) -> list:
+        """The airspeed command and the circles."""
+        return [SetSpeed(self.airspeed, self.item), self.as_loiter()]
 
 
 Leg = Takeoff | Goto | Loiter | Land | SetSpeed | Pattern

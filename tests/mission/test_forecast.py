@@ -102,3 +102,33 @@ def test_falls_back_to_the_cache_when_the_download_fails(tmp_path, monkeypatch):
         p.write_text(raw)
     g = fc.get_forecast(SITE, "2026-02-10", "2026-02-11", kind="forecast", folder=tmp_path, max_age=0)
     assert "old" in g.describe() and g.age() > 0
+
+
+def test_levels_follow_the_ground():
+    assert fc.levels_for(SITE) == (600, 550, 500, 450, 400)
+    assert fc.levels_for(Site(0.0, 37.0, 1800.0))[:2] == (800, 750)
+
+
+def test_blend_wind_is_measured_now_and_forecast_ahead():
+    from acdesign.mission.environment import WindProfile
+
+    forecast = WindProfile.from_speeds([4000, 6000], [[4, 10], [4, 10]], 270, times=[0, 7200])
+    measured = WindProfile.from_speeds([4900, 5000, 5100], [9, 9, 9], 270)  # 2 m/s more than forecast at 5 km
+    w = fc.blend_wind(forecast, measured, t_now=1000.0, tau=1000.0, band=500.0)
+    e = lambda h, t: float(w(np.array([h]), np.array([t]))[0][0])  # noqa: E731
+    assert e(5000, 1000) == approx(9)
+    assert e(5000, 2000) == approx(7 + 2 * np.exp(-1), rel=1e-3)
+    assert e(5000, 7200) == approx(7, abs=0.01)
+    assert e(4000, 1000) == approx(4, abs=1e-6)  # more than `band` below the measured heights
+    assert fc.blend_wind(forecast, None, 0.0) is forecast
+
+
+def test_blend_cloud_fades_to_the_forecast():
+    k = fc.blend_cloud(lambda t: np.full_like(np.asarray(t, float), 0.8), ratio_now=0.4, t_now=100.0, tau=600.0)
+    assert float(k(100.0)) == approx(0.4)
+    assert float(k(700.0)) == approx(0.8 * (1 - 0.5 * np.exp(-1)))
+    assert float(k(1e5)) == approx(0.8)
+    held = fc.blend_cloud(lambda t: np.full_like(np.asarray(t, float), 0.8), 0.4, 100.0, tau=np.inf)
+    assert float(held(1e5)) == approx(0.4)
+    alone = fc.blend_cloud(lambda t: np.full_like(np.asarray(t, float), 0.8), 0.4, 100.0, tau=0.0)
+    assert float(alone(101.0)) == approx(0.8)

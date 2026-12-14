@@ -22,6 +22,8 @@ battery, so it has the highest efficiency.
 
 from dataclasses import asdict, dataclass
 
+import math
+
 import numpy as np
 
 ENDS = ("low", "likely", "high")
@@ -104,12 +106,31 @@ class SolarArray:
     def power(self, roll, pitch, yaw, sun, dni, dhi, ghi, albedo=0.2, end: str = "likely") -> np.ndarray:
         """Solar power into the battery (W) at Euler angles (radians) and the
         sun's direction (..., 3, east north up) and irradiance (W/m^2)."""
+        if all(np.ndim(v) == 0 for v in (roll, pitch, yaw, dni, dhi, ghi)) and np.shape(sun) == (3,):
+            return self._power_scalar(float(roll), float(pitch), float(yaw), [float(v) for v in sun], float(dni),
+                                      float(dhi), float(ghi), albedo, end)  # fmt: skip
         sun = np.asarray(sun, float)
         total = 0.0
         for p in self.panels:
             n = body_to_enu(roll, pitch, yaw, p.normal)
             total = total + p.area * self.irradiance(n, sun, dni, dhi, ghi, albedo)
         return np.clip(self.efficiency[end] * total, 0, self.max_power)
+
+    def _power_scalar(self, roll, pitch, yaw, sun, dni, dhi, ghi, albedo, end) -> float:
+        """power() for one attitude and sun, in plain Python (the simulator's every step)."""
+        cr, sr, cp, sp, cy, sy = (math.cos(roll), math.sin(roll), math.cos(pitch), math.sin(pitch), math.cos(yaw),
+                                  math.sin(yaw))  # fmt: skip
+        total = 0.0
+        for p in self.panels:
+            x, yb, z = p.normal
+            n = cp * cy * x + (sr * sp * cy - cr * sy) * yb + (cr * sp * cy + sr * sy) * z
+            e = cp * sy * x + (sr * sp * sy + cr * cy) * yb + (cr * sp * sy - sr * cy) * z
+            up = sp * x - sr * cp * yb - cr * cp * z
+            cos_aoi = e * sun[0] + n * sun[1] + up * sun[2]
+            iam = min(max(1 - self.iam_b0 * (1 / max(cos_aoi, 1e-6) - 1), 0.0), 1.0)
+            beam = dni * max(cos_aoi, 0.0) * iam
+            total += p.area * (beam + dhi * (1 + up) / 2 + albedo * ghi * (1 - up) / 2)
+        return min(max(self.efficiency[end] * total, 0.0), self.max_power)
 
     def to_dict(self) -> dict:
         d = asdict(self)

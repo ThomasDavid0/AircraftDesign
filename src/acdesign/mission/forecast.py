@@ -3,7 +3,8 @@
 
 Open-Meteo (open-meteo.com, no key; data CC BY 4.0) gives, hourly:
 
-- on pressure levels (`LEVELS`, about 4.4 to 7.6 km): wind speed and direction,
+- on pressure levels (`levels_for` the site: from the ground to about 3.6 km
+  above it; 600 to 400 hPa, 4.4 to 7.6 km, at the 4000 m stand-in site): wind speed and direction,
   temperature and geopotential height;
 - at the surface: temperature at 2 m, wind at 10 m, cloud cover (total, low,
   mid, high) and the global horizontal irradiance (shortwave_radiation, the
@@ -62,8 +63,8 @@ from loguru import logger
 
 from .environment import ISA_P0, MissionEnvironment, Site, Sun, WindProfile, isa, wind_from
 
-LEVELS = (600, 550, 500, 450, 400)  # hPa
-ENSEMBLE_LEVELS = (600, 500, 400)  # ECMWF IFS ensemble has these of the above
+ALL_LEVELS = (1000, 975, 950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300)  # hPa
+LEVELS = (600, 550, 500, 450, 400)  # hPa: the 4000 m stand-in site's (levels_for)
 LEVEL_VARS = ("wind_speed", "wind_direction", "temperature", "geopotential_height")
 SURFACE_VARS = ("temperature_2m", "wind_speed_10m", "wind_direction_10m", "cloud_cover", "cloud_cover_low",
                 "cloud_cover_mid", "cloud_cover_high", "shortwave_radiation")  # fmt: skip
@@ -76,6 +77,15 @@ URLS = dict(
 USER_AGENT = "acdesign mission planner"
 CLEAR_MIN = 100.0  # W/m^2: below this clear-sky irradiance the cloud factor is held from the nearest hour
 CLOUD_MAX = 1.1  # the clear-sky index is capped here (cloud edges, and the model's clear sky against pvlib's)
+
+
+def levels_for(site: Site, depth: float = 3600.0) -> tuple[int, ...]:
+    """The pressure levels (hPa) from the ground up to about `depth` m above it
+    in the standard atmosphere: 600-400 hPa at 4000 m, 800-550 hPa at 1800 m.
+    A model without some of them (the ECMWF ensemble has 600, 500 and 400 of
+    these) leaves them out."""
+    top, ground = isa(site.alt + depth).P[0] / 100, isa(site.alt).P[0] / 100
+    return tuple(p for p in ALL_LEVELS if top <= p <= ground)
 
 
 def cache_dir() -> Path:
@@ -174,7 +184,7 @@ def get_forecast(
         raise ValueError(f"kind is one of {', '.join(URLS)}, not {kind}")
     if kind == "ensemble" and model is None:
         model = "ecmwf_ifs025"
-    levels = tuple(levels or (ENSEMBLE_LEVELS if kind == "ensemble" else LEVELS))
+    levels = tuple(levels or levels_for(site))
     start, end = _utc(start), _utc(end)
     folder = Path(folder) if folder is not None else cache_dir()
     folder.mkdir(parents=True, exist_ok=True)
@@ -311,8 +321,8 @@ class Forecast:
 
     def member(self, m: int | str) -> Forecast:
         """One member (an index), or "median" (see the module docstring)."""
-        if "shortwave_radiation" in self.surface:  # the clear-sky ratio is the whole forecast's
-            self.meta.setdefault("clear_ratio", self.clear_ratio())
+        if "shortwave_radiation" in self.surface and "clear_ratio" not in self.meta:  # the whole forecast's
+            self.meta["clear_ratio"] = self.clear_ratio()
         if m == "median":
             e, n = wind_from(self.wind_speed, self.wind_direction)
             direction = np.degrees(np.arctan2(-e.mean(0), -n.mean(0))) % 360
@@ -335,6 +345,9 @@ class Forecast:
     def clear_sky(self) -> np.ndarray:
         """pvlib's clear-sky global horizontal irradiance at the ground (site.alt),
         as the mean over the hour before each time (as Open-Meteo's)."""
+        key = ("clear_sky", str(self.times[0]), len(self.times))
+        if self.meta.get("_clear_key") == key:  # members share it
+            return self.meta["_clear_sky"]
         from .environment import _pvlib
 
         pvlib = _pvlib()
@@ -346,7 +359,8 @@ class Forecast:
         cum = np.r_[0, np.cumsum((ghi[1:] + ghi[:-1]) / 2 * np.diff(t_sub))]
         hi = np.interp(t, t_sub, cum)
         lo = np.interp(t - 3600, t_sub, cum)
-        return (hi - lo) / 3600
+        self.meta["_clear_key"], self.meta["_clear_sky"] = key, (hi - lo) / 3600
+        return self.meta["_clear_sky"]
 
     def clear_ratio(self) -> float:
         """The forecast's irradiance over pvlib's clear sky in clear hours (cloud
@@ -378,7 +392,9 @@ class Forecast:
             return 1 - 0.75 * c**3.4
         cs = self.clear_sky()
         ok = cs > CLEAR_MIN
-        ratio = self.meta.setdefault("clear_ratio", self.clear_ratio())
+        if "clear_ratio" not in self.meta:
+            self.meta["clear_ratio"] = self.clear_ratio()
+        ratio = self.meta["clear_ratio"]
         k = np.clip(self.surface["shortwave_radiation"] / np.where(ok, cs * ratio, np.nan), 0, CLOUD_MAX)
         if not ok.any():
             return np.ones_like(k)
@@ -441,13 +457,7 @@ class Forecast:
         is put at the middle of its hour)."""
         f = self if self.members == 1 else self.member(member)
         start = _utc(start)
-        k = f.cloud_index()[0]
-        t = (self.times - start).total_seconds().to_numpy() - 1800
-
-        def factor(s):
-            return np.interp(s, t, k)
-
-        return factor
+        return CloudSeries((self.times - start).total_seconds().to_numpy() - 1800, f.cloud_index()[0])
 
     def environment(self, start, duration: float = 6 * 3600.0, member: int | str = "median", sun: Sun | None = None,
                     **kwargs) -> MissionEnvironment:  # fmt: skip
@@ -557,3 +567,67 @@ def analogue_forecast(site: Site, day, years=(2024, 2025, 2026), window_days: in
     return Forecast(site, hours, levels, cat(lambda f: f.height), cat(lambda f: f.wind_speed),
                     cat(lambda f: f.wind_direction), cat(lambda f: f.temperature),
                     {k: cat(lambda f, k=k: f.surface[k]) for k in surf_keys}, meta)  # fmt: skip
+
+
+# --- the measurement now, the forecast ahead ---------------------------------------------
+
+
+def blend_wind(forecast: WindProfile, measured: WindProfile | None, t_now: float, tau: float = 3600.0,
+               band: float = 500.0, horizon: float = 12 * 3600.0) -> WindProfile:  # fmt: skip
+    """The forecast's wind plus the difference between the measured wind (e.g.
+    ArduPilot's, by height) and the forecast's at t_now, the difference fading
+    with the time ahead (e-folding tau, s) and with the height beyond the
+    measured heights (to nothing over `band` m). Times are those of the
+    forecast profile (s from the environment's start)."""
+    if measured is None:
+        return forecast
+    ft = forecast.times if forecast.times is not None else np.array([t_now])
+    later = ft[(ft > t_now) & (ft <= t_now + horizon)]
+    times = np.unique(np.r_[t_now + tau * np.array([0, 0.25, 0.5, 1, 2, 3]), later])
+    heights = np.unique(np.r_[forecast.heights, measured.heights])
+    T, H = np.meshgrid(times, heights, indexing="ij")
+    fe, fn = forecast(H, T)
+    f0e, f0n = forecast(heights, np.full_like(heights, t_now))
+    me, mn = measured(heights)
+    lo, hi = measured.heights.min(), measured.heights.max()
+    w_h = np.clip(1 - np.maximum(lo - heights, heights - hi).clip(0) / band, 0, 1)
+    w_t = np.exp(-(times - t_now) / tau)[:, None]
+    return WindProfile(heights, fe + (me - f0e) * w_h * w_t, fn + (mn - f0n) * w_h * w_t, times)
+
+
+@dataclass
+class CloudSeries:
+    """A cloud factor against time (s), interpolated linearly and held at the
+    ends (a class, not a closure, so environments pickle for worker processes)."""
+
+    t: np.ndarray
+    k: np.ndarray
+
+    def __call__(self, t):
+        return np.interp(t, self.t, self.k)
+
+
+@dataclass
+class BlendedCloud:
+    """See blend_cloud."""
+
+    forecast: object
+    r: float
+    t_now: float
+    tau: float
+    cap: float = 1.2
+
+    def __call__(self, t):
+        t = np.asarray(t, float)
+        fade = np.exp(-np.clip(t - self.t_now, 0, None) / self.tau) if self.tau > 0 else (t <= self.t_now).astype(float)
+        return np.clip(np.asarray(self.forecast(t), float) * (1 + (self.r - 1) * fade), 0.0, self.cap)
+
+
+def blend_cloud(forecast_cloud, ratio_now: float, t_now: float, tau: float = 1800.0, cap: float = 1.2):
+    """The cloud factor ahead: the forecast's, times the measured over forecast
+    factor now (ratio_now, the measured over clear-sky solar power, against the
+    forecast's factor at t_now), that correction fading with the time ahead
+    (e-folding tau, s). The measured ratio also carries any error in the cells'
+    modelled efficiency; tau = inf keeps it, tau = 0 takes the forecast alone."""
+    c_now = float(np.asarray(forecast_cloud(t_now)))
+    return BlendedCloud(forecast_cloud, float(ratio_now) / max(c_now, 0.05), t_now, tau, cap)

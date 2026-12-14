@@ -234,7 +234,7 @@ class Simulator:
             return chi, 0.0, leg.alt, done
         if isinstance(leg, Loiter):
             R = abs(leg.radius)
-            if s.scale_loiter_radius:  # ArduPlane's L1 controller scales it with altitude
+            if s.scale_loiter_radius and leg.scaled:  # ArduPlane's L1 controller scales it with altitude
                 R *= ISA_RHO0 / float(self.env.at(a.t, a.h)["rho"])
             sgn = 1.0 if leg.radius >= 0 else -1.0  # positive: clockwise
             dx, dy = a.x - leg.x, a.y - leg.y
@@ -272,19 +272,21 @@ class Simulator:
     # --- the run ---
 
     def run(
-        self, legs: list[Leg], end: str = "likely", soc0: float = 1.0, heading0: float = 0.0, start: dict | None = None
+        self, legs: list[Leg], end: str = "likely", soc0: float = 1.0, heading0: float = 0.0, start: dict | None = None,
+        t0: float = 0.0,
     ) -> SimResult:
-        """Fly the legs from the ground at home, or from `start`: the state in
+        """Fly the legs from the ground at home at t0 (s from the environment's
+        start: the launch time), or from `start`: the state in
         the air, a dict with t (s from the environment's start), x, y, h, psi
         (heading, radians), V (true airspeed), soc, leg (the index of the leg
         being flown), prev_xy (where that leg's line starts) and optionally
         airspeed (the EAS command; otherwise the last SetSpeed before the leg, or
         the cruise airspeed). max_time counts from the start."""
         s, m, bat = self.s, self.model, self.battery
-        legs = [leg.as_loiter() if isinstance(leg, Pattern) else leg for leg in legs]
+        legs = [x for leg in legs for x in (leg.as_legs() if isinstance(leg, Pattern) else [leg])]
         if start is None:
-            rho0 = float(self.env.at(0.0, self.env.site.alt)["rho"])
-            a = _Air(0.0, 0.0, 0.0, self.env.site.alt, heading0, self.tas(s.airspeed, rho0), soc0)
+            rho0 = float(self.env.at(t0, self.env.site.alt)["rho"])
+            a = _Air(float(t0), 0.0, 0.0, self.env.site.alt, heading0, self.tas(s.airspeed, rho0), soc0)
             V_cmd, prev_xy, i_leg = s.airspeed, (0.0, 0.0), 0
         else:
             a = _Air(float(start["t"]), float(start["x"]), float(start["y"]), float(start["h"]), float(start["psi"]),

@@ -275,7 +275,9 @@ def make_app(monitor: LiveMonitor, refresh: float = 2.0):
             ends = sorted(set(sm.reason) - {"mission complete"})
             if ends:
                 plan += f" · stops early: {', '.join(ends)}"
-            if pred.cloud != 1.0:
+            if pred.forecast:
+                plan += f" · sun now at {pred.cloud:.0%} of clear sky, then as forecast · {pred.forecast}"
+            elif pred.cloud != 1.0:
                 plan += f" · sun at {pred.cloud:.0%} of clear sky (as measured)"
             sm["soc_end"] = 100 * sm.soc_end
             nxt = []
@@ -348,6 +350,9 @@ def main(argv=None):
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8050)
     ap.add_argument("--predict-every", type=float, default=5.0, help="seconds between forward predictions")
+    ap.add_argument("--forecast", help="a cached forecast file (mission.forecast), or 'auto' to fetch one for the "
+                    "home site and the flight's time (or use the newest cached one offline)")  # fmt: skip
+    ap.add_argument("--forecast-folder", type=Path, help="where forecasts are cached (default ACDESIGN_CACHE/forecasts)")
     ap.add_argument("--no-dash", action="store_true", help="print a summary every 10 s instead of serving the page")
     a = ap.parse_args(argv)
 
@@ -357,7 +362,8 @@ def main(argv=None):
 
         ac.mission = read_waypoints(a.waypoints)
     source = build_source(a)
-    mon = LiveMonitor(source, ac, predict_every=a.predict_every).start()
+    mon = LiveMonitor(source, ac, predict_every=a.predict_every, forecast=a.forecast,
+                      forecast_folder=a.forecast_folder).start()  # fmt: skip
     try:
         if a.no_dash:
             while True:
