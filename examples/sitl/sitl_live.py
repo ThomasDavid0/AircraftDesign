@@ -19,8 +19,7 @@ Mission Planner does on connecting), which is how the FlightData test tlog was
 made.
 
     python examples/sitl/sitl_live.py fly [--speedup 1] [--minutes 30] [--record t.tlog]
-    acdesign-live --listen udpin:0.0.0.0:14550 --model examples/sitl/sitl_plane_model.json \\
-        --waypoints examples/sitl/sitl_mission.waypoints     # in another terminal
+    acdesign-live --listen udpin:0.0.0.0:14550 --aircraft examples/sitl/sitl_aircraft.json   # in another terminal
 """
 
 import argparse
