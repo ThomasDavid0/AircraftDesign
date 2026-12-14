@@ -69,14 +69,18 @@ def replay(
     mass: float | None = None,
     motor_off_throttle: float = 1.0,
     smooth: float = 3.0,
+    t0: float | None = None,
+    mask: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """The model along the airborne part of a flight_state, at its three ends.
 
     Returns the samples with the measured power_prop and power_solar and the
     model's load_<end> and solar_<end> (W). `env` gives the sun (see
-    replay_environment); without it there is no solar prediction.
+    replay_environment); without it there is no solar prediction. t0 is the
+    state time at the environment's start (default the first airborne
+    sample); mask replaces the airborne span.
     """
-    s = state[airborne(state)].reset_index(drop=True)
+    s = state[airborne(state) if mask is None else mask].reset_index(drop=True)
     dt = float(np.median(np.diff(s.t)))
     n = max(int(round(smooth / dt)), 1)
     sm = lambda c: s[c].rolling(n, center=True, min_periods=1).mean()  # noqa: E731
@@ -84,10 +88,12 @@ def replay(
     climb = sm("vz").to_numpy()
     dVdt = np.gradient(tas, s.t.to_numpy())
     roll = np.clip(s.roll.to_numpy(), -np.radians(70), np.radians(70))
-    off = (s.throttle <= motor_off_throttle).to_numpy()
-    out = pd.DataFrame(dict(t=s.t, tas=tas, alt=s.alt, roll=roll, throttle=s.throttle, motor_off=off,
+    throttle = s.throttle if "throttle" in s else pd.Series(np.nan, index=s.index)  # no throttle: motor on
+    off = (throttle <= motor_off_throttle).to_numpy()
+    out = pd.DataFrame(dict(t=s.t, tas=tas, alt=s.alt, roll=roll, throttle=throttle, motor_off=off,
                             power_prop=s.power_prop, power_solar=s.power_solar))  # fmt: skip
-    sun = env.at(s.t.to_numpy() - s.t.iloc[0], s.alt.to_numpy()) if env is not None else {}
+    t_env = s.t.to_numpy() - (s.t.iloc[0] if t0 is None else t0)
+    sun = env.at(t_env, s.alt.to_numpy()) if env is not None else {}
     for end in ENDS:
         op = model.operate(tas, s.rho.to_numpy(), s.temperature.to_numpy(), mass, 1 / np.cos(roll), climb, dVdt, end)
         out[f"load_{end}"] = np.where(off, model.propulsion[end].off_power, op["power"])

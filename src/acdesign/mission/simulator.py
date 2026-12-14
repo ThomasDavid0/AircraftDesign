@@ -144,7 +144,7 @@ class SimResult:
         return dict(
             end=self.end,
             reason=self.reason,
-            duration=float(last.t),
+            duration=float(last.t - d.t.iloc[0]),
             energy_load=float(last.energy_load),
             energy_solar=float(last.energy_solar),
             energy_battery=float(last.energy_battery),
@@ -164,10 +164,14 @@ class Simulator:
         env: MissionEnvironment,
         settings: SimSettings | None = None,
         mass: float | None = None,
+        power_scale: float = 1.0,
     ):
+        """power_scale multiplies the model's battery power (the load), e.g. by
+        the measured over predicted power of the flight so far."""
         self.model, self.battery, self.env = model, battery, env
         self.s = SimSettings() if settings is None else settings
         self.mass = model.mass if mass is None else mass
+        self.power_scale = power_scale
 
     # --- helpers ---
 
@@ -182,7 +186,7 @@ class Simulator:
 
     def level_power(self, V, h, t=0.0, end="likely") -> float:
         e = self.env.at(t, h)
-        return float(self.model.operate(V, e["rho"], e["T"], self.mass, end=end)["power"])
+        return float(self.model.operate(V, e["rho"], e["T"], self.mass, end=end)["power"]) * self.power_scale
 
     def return_energy(self, t: float, x: float, y: float, h: float, end="likely") -> float:
         """Battery energy (Wh) to fly home from (x, y, h) at time t at the cruise
@@ -204,7 +208,7 @@ class Simulator:
         cruise = self.level_power(V, h, t, end) * dist / ground / 3600
         descent_time = max(h - self.env.site.alt, 0.0) / self.s.land_sink
         sink = self.model.operate(V, e["rho"], e["T"], self.mass, climb=-self.s.land_sink, end=end)["power"]
-        return float(cruise + float(sink) * descent_time / 3600)
+        return float(cruise + float(sink) * self.power_scale * descent_time / 3600)
 
     # --- guidance ---
 
@@ -267,18 +271,33 @@ class Simulator:
 
     # --- the run ---
 
-    def run(self, legs: list[Leg], end: str = "likely", soc0: float = 1.0, heading0: float = 0.0) -> SimResult:
+    def run(
+        self, legs: list[Leg], end: str = "likely", soc0: float = 1.0, heading0: float = 0.0, start: dict | None = None
+    ) -> SimResult:
+        """Fly the legs from the ground at home, or from `start`: the state in
+        the air, a dict with t (s from the environment's start), x, y, h, psi
+        (heading, radians), V (true airspeed), soc, leg (the index of the leg
+        being flown), prev_xy (where that leg's line starts) and optionally
+        airspeed (the EAS command; otherwise the last SetSpeed before the leg, or
+        the cruise airspeed). max_time counts from the start."""
         s, m, bat = self.s, self.model, self.battery
         legs = [leg.as_loiter() if isinstance(leg, Pattern) else leg for leg in legs]
-        rho0 = float(self.env.at(0.0, self.env.site.alt)["rho"])
-        a = _Air(0.0, 0.0, 0.0, self.env.site.alt, heading0, self.tas(s.airspeed, rho0), soc0)
-        V_cmd = s.airspeed
+        if start is None:
+            rho0 = float(self.env.at(0.0, self.env.site.alt)["rho"])
+            a = _Air(0.0, 0.0, 0.0, self.env.site.alt, heading0, self.tas(s.airspeed, rho0), soc0)
+            V_cmd, prev_xy, i_leg = s.airspeed, (0.0, 0.0), 0
+        else:
+            a = _Air(float(start["t"]), float(start["x"]), float(start["y"]), float(start["h"]), float(start["psi"]),
+                     float(start["V"]), float(start["soc"]))  # fmt: skip
+            i_leg = int(start.get("leg", 0))
+            prev_xy = tuple(start.get("prev_xy", (a.x, a.y)))
+            speeds = [leg.airspeed for leg in legs[:i_leg] if isinstance(leg, SetSpeed)]
+            V_cmd = start.get("airspeed") or (speeds[-1] if speeds else s.airspeed)
+        t_start = a.t
         rows = []
-        prev_xy = (0.0, 0.0)
         reason = "mission complete"
         reserve_wh = bat.energy_between(0, bat.reserve)
         n_climb = 16
-        i_leg = 0
         mem: dict = {}
         landing = False
         e_load = e_solar = e_batt = 0.0
@@ -336,7 +355,7 @@ class Simulator:
                 k = ok[-1] if len(ok) else 0
                 climb, limited = float(cands[k]), True
                 op = {key: v[k] for key, v in ops.items()}
-            power = float(op["power"])
+            power = float(op["power"]) * self.power_scale
             gamma = float(np.arcsin(np.clip(climb / a.V, -1, 1)))
             solar = float(m.solar_power(roll, gamma, a.psi, env, end, self.env.albedo)) if "dni" in env else 0.0
             step = bat.step(a.soc, power - solar, s.dt)
@@ -365,7 +384,7 @@ class Simulator:
             if a.soc <= 0:
                 reason = "battery empty"
                 break
-            if a.t >= s.max_time:
+            if a.t - t_start >= s.max_time:
                 reason = "max_time reached"
                 break
         cols = ["t", "x", "y", "h", "airspeed", "roll", "pitch", "yaw", "climb", "climb_cmd", "climb_limited", "vx",

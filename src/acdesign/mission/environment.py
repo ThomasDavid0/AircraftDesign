@@ -31,7 +31,6 @@ from dataclasses import dataclass, field
 import geometry as g
 import numpy as np
 import pandas as pd
-from scipy.interpolate import RegularGridInterpolator
 
 from acdesign.atmosphere import sutherland_viscosity
 
@@ -116,11 +115,17 @@ class WindProfile:
         return WindProfile(means.alt.to_numpy(), means.wind_e.to_numpy(), means.wind_n.to_numpy())
 
     def __call__(self, height, time=None) -> tuple[np.ndarray, np.ndarray]:
-        """(east, north) wind (m/s) at heights (m AMSL) and times (s)."""
+        """(east, north) wind (m/s) at heights (m AMSL) and times (s).
+
+        The same interpolation as the flightdata WindModel (`self.model`), done
+        on the table directly: the simulator calls this every step, and going
+        through geometry Points costs about ten times as much."""
         h = np.asarray(height, float)
+        if self.times is None or len(self.times) == 1:
+            e, n = (self.east, self.north) if self.times is None else (self.east[0], self.north[0])
+            return np.interp(h, self.heights, e), np.interp(h, self.heights, n)
         t = np.zeros_like(h) if time is None else np.broadcast_to(np.asarray(time, float), h.shape)
-        p = self.model(h.ravel(), t.ravel())
-        return p.x.reshape(h.shape), p.y.reshape(h.shape)
+        return _bilinear(self.times, self.heights, np.stack([self.east, self.north], axis=-1), t, h)
 
     def wind_model(self, origin_height: float = 0.0):
         """A flightdata.WindModel of this profile, taking heights above the
@@ -131,6 +136,28 @@ class WindProfile:
             return self.model
         wind = np.stack([self.east, self.north, np.zeros_like(self.east)], axis=-1)
         return WindModel.table(self.heights - origin_height, wind, self.times)
+
+
+def _bilinear(x: np.ndarray, y: np.ndarray, table: np.ndarray, xi, yi) -> tuple[np.ndarray, ...]:
+    """Linear interpolation of table (len(x), len(y), k) at (xi, yi), held at
+    the edges; one array of xi's shape per k."""
+    xi, yi = np.broadcast_arrays(np.asarray(xi, float), np.asarray(yi, float))
+
+    def frac(v, grid):
+        if len(grid) == 1:
+            return np.zeros(v.shape, int), np.zeros(v.shape)
+        v = np.clip(v, grid[0], grid[-1])
+        i = np.clip(np.searchsorted(grid, v, side="right") - 1, 0, len(grid) - 2)
+        return i, (v - grid[i]) / (grid[i + 1] - grid[i])
+
+    i, fx = frac(xi, x)
+    j, fy = frac(yi, y)
+    i1 = np.minimum(i + 1, len(x) - 1)
+    j1 = np.minimum(j + 1, len(y) - 1)
+    fx, fy = fx[..., None], fy[..., None]
+    v = (table[i, j] * (1 - fx) * (1 - fy) + table[i1, j] * fx * (1 - fy) + table[i, j1] * (1 - fx) * fy
+         + table[i1, j1] * fx * fy)  # fmt: skip
+    return tuple(v[..., k] for k in range(table.shape[-1]))
 
 
 # --- sun -----------------------------------------------------------------------------
@@ -199,8 +226,8 @@ class Sun:
         tables = {k: np.zeros((len(self.t), len(self.heights))) for k in ("ghi", "dni", "dhi")}
         with np.errstate(divide="ignore", invalid="ignore"):  # the sun below the horizon
             self._clearsky(pvlib, am_rel, linke, dni_extra, tables)
-        kw = dict(bounds_error=False, fill_value=None)
-        self._irr = {k: RegularGridInterpolator((self.t, self.heights), v, **kw) for k, v in tables.items()}
+        self._keys = ("ghi", "dni", "dhi")
+        self._table = np.clip(np.stack([tables[k] for k in self._keys], axis=-1), 0, None)
 
     def _clearsky(self, pvlib, am_rel, linke, dni_extra, tables):
         for j, h in enumerate(self.heights):
@@ -229,9 +256,9 @@ class Sun:
         (W/m^2) at times t (s from start) and heights (m AMSL), with the cloud
         factor applied; zero at night."""
         t, h = np.broadcast_arrays(np.asarray(t, float), np.asarray(height, float))
-        pts = np.stack([np.clip(t, self.t[0], self.t[-1]), np.clip(h, self.heights[0], self.heights[-1])], axis=-1)
         c = self.cloud_factor(t)
-        return {k: np.clip(f(pts), 0, None).reshape(t.shape) * c for k, f in self._irr.items()}
+        vals = _bilinear(self.t, self.heights, self._table, t, h)
+        return {k: v * c for k, v in zip(self._keys, vals)}
 
 
 # --- together ------------------------------------------------------------------------

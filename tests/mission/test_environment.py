@@ -76,3 +76,17 @@ def test_mission_environment_gives_a_flightdata_environment():
     fe = env.environment(t, h)
     assert len(fe) == 3 and fe.atm.rho == approx(e["rho"]) and fe.wind.x == approx(-8)
     assert env.origin.rotation.transform_point(__import__("geometry").PX()).y[0] == approx(1)  # north is y
+
+
+def test_wind_lookup_matches_the_flightdata_wind_model():
+    """The direct table lookup gives what the WindModel gives, with and without time."""
+    w = WindProfile([4000.0, 5000.0, 6000.0], [1.0, 4.0, 2.0], [0.0, -2.0, 3.0])
+    h = np.array([3500.0, 4250.0, 5600.0, 7000.0])
+    p = w.model(h, np.zeros_like(h))
+    e, n = w(h)
+    assert e == approx(p.x) and n == approx(p.y)
+    wt = WindProfile([4000.0, 6000.0], [[1.0, 3.0], [5.0, 7.0]], [[0.0, 0.0], [2.0, -2.0]], times=[0.0, 600.0])
+    t = np.array([0.0, 150.0, 300.0, 900.0])
+    p = wt.model(h, t)
+    e, n = wt(h, t)
+    assert e == approx(p.x) and n == approx(p.y)

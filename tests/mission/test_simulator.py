@@ -98,3 +98,21 @@ def test_unlimited_loiter_ends_with_the_reserve_and_flightdata_outputs():
     assert len(st) == len(r.data) == len(en)
     assert st.pos.z[-1] == approx(0, abs=3)
     assert np.linalg.norm(st.vel.data, axis=1) == approx(r.data.airspeed.to_numpy(), rel=0.05)
+
+
+def test_a_run_started_in_the_air_flies_the_rest_and_matches_the_whole():
+    """Started from the state of a whole run partway along a leg, the rest of the
+    run takes about the same time and energy as the whole run's rest."""
+    sim = Simulator(model(solar=False), BATTERY, env(solar=False), SimSettings(airspeed=15))
+    whole = sim.run(LEGS).data
+    k = whole.index[(whole.leg == 3)][20]  # partway along the second Goto
+    r = whole.loc[k]
+    start = dict(t=r.t, x=r.x, y=r.y, h=r.h, psi=r.yaw, V=r.airspeed, soc=r.soc, leg=3, prev_xy=(0.0, 2000.0))
+    rest = sim.run(LEGS, start=start)
+    assert rest.data.t.iloc[0] == approx(r.t)
+    assert rest.reason == "mission complete" and rest.data.leg_kind.iloc[-1] == "Land"
+    assert rest.data.airspeed.iloc[5] == approx(whole.loc[k + 5].airspeed, rel=0.01)  # SetSpeed before the start
+    assert rest.summary["duration"] == approx(whole.t.iloc[-1] - r.t, rel=0.03)
+    assert rest.data.soc.iloc[-1] == approx(whole.soc.iloc[-1], abs=0.005)
+    scaled = Simulator(sim.model, BATTERY, sim.env, sim.s, power_scale=1.2).run(LEGS, start=start)
+    assert scaled.data.energy_load.iloc[-1] == approx(1.2 * rest.data.energy_load.iloc[-1], rel=0.02)

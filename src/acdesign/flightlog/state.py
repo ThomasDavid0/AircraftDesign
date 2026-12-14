@@ -1,6 +1,7 @@
 """The aircraft's state from a log, on one time base.
 
-`flight_state` takes the signals from a `flightdata.Flight` (see reader.py) and
+`flight_state` takes the signals from a `flightdata.Flight` (a log's, see
+reader.py, or one made from MAVLink telemetry) and
 puts the ones the performance fits and the mission replay need onto a regular
 grid: position, height, velocity, true airspeed, air density, attitude,
 throttle, battery power (propulsion and solar apart), the EKF wind, the IMU
@@ -32,8 +33,6 @@ from acdesign.atmosphere import (
     pressure_altitude,
     sutherland_viscosity,
 )
-
-from .reader import FlightLog
 
 G = 9.80665
 
@@ -81,27 +80,48 @@ def _step(src_t: np.ndarray, v: np.ndarray, t: np.ndarray) -> np.ndarray:
     return np.where(i >= 0, v[np.clip(i, 0, None)], -1)
 
 
-def flight_state(log: FlightLog, setup: LogSetup = LogSetup(), rate: float = 10.0, flight=None) -> pd.DataFrame:
-    """The flight state at `rate` Hz, over the `Flight`'s time (the ATT messages).
+def _source(source, flight, name):
+    """(Flight, name) from a FlightLog, a flightdata Flight, or a FlightLog with a given Flight."""
+    if flight is None and hasattr(source, "data") and not hasattr(source, "messages"):
+        flight, source = source, None
+    if flight is None:
+        flight = source.flight()
+    if name is None:
+        name = source.path.name if source is not None and hasattr(source, "path") else "flight"
+    return flight, name
 
-    `flight` is the log's `flightdata.Flight`; it is made from the log when not given.
+
+def flight_state(source, setup: LogSetup = LogSetup(), rate: float = 10.0, flight=None, name: str | None = None,
+                 start: float | None = None) -> pd.DataFrame:  # fmt: skip
+    """The flight state at `rate` Hz over the `Flight`'s time.
+
+    source is a FlightLog (its `Flight` is used, or `flight` when given) or a
+    `flightdata.Flight` itself: a log's or one made from MAVLink telemetry
+    (`flightdata.flight.mavlink`), which go through the same path. Telemetry
+    carries fewer signals (plan decision 2): without a static pressure the
+    density is the ISA's at the GPS altitude, without the battery monitors'
+    energy count the energy used is integrated from voltage and current, and
+    the throttle, IMU accelerations, wind, angle of attack and mission item are
+    left out when they are not there. `start` (s) leaves out the time before it
+    (the grid stays on the same multiples of 1 / rate).
     """
-    fl = log.flight() if flight is None else flight
+    fl, name = _source(source, flight, name)
     d = fl.data
     src = d.time_flight.to_numpy(float)
-    t = np.arange(src.min(), src.max(), 1 / rate)
+    t0 = src.min() if start is None else max(src.min(), np.ceil(start * rate) / rate)
+    t = np.arange(t0, src.max(), 1 / rate)
     s = pd.DataFrame({"t": t})
 
-    def col(name: str, i: int = 0, required: bool = True) -> np.ndarray | None:
-        c = _col(name, i)
-        if c not in d:
+    def col(name_: str, i: int = 0, required: bool = True) -> np.ndarray | None:
+        c = _col(name_, i)
+        if c not in d or d[c].isna().all():
             if required:
-                raise ValueError(f"{log.path.name}: the flight has no {c} (are its messages in the log?)")
+                raise ValueError(f"{name}: the flight has no {c} (are its messages in the log?)")
             return None
         return d[c].to_numpy(float)
 
-    def put(out: str, name: str, i: int = 0, scale: float = 1.0, average: float = 0.0, required: bool = True):
-        y = col(name, i, required)
+    def put(out: str, name_: str, i: int = 0, scale: float = 1.0, average: float = 0.0, required: bool = True):
+        y = col(name_, i, required)
         if y is not None:
             s[out] = scale * _interp(src, y, t, average)
 
@@ -122,7 +142,12 @@ def flight_state(log: FlightLog, setup: LogSetup = LogSetup(), rate: float = 10.
     ok = np.isfinite(yaw)
     s["yaw"] = np.mod(np.interp(t, src[ok], np.unwrap(yaw[ok])), 2 * np.pi)
 
-    put("pressure", "air_pressure")
+    put("pressure", "air_pressure", required=False)
+    if "pressure" not in s:
+        logger.warning(f"{name}: no static pressure (SCALED_PRESSURE or BARO): density from the ISA at the GPS altitude")
+        from geometry import Air
+
+        s["pressure"] = Air.isa(np.nan_to_num(s.alt.to_numpy(), nan=0.0)).P
     h_p = pressure_altitude(s.pressure)
     s["temperature"] = isa_temperature(h_p) + setup.temperature_offset
     s["rho"] = s.pressure / (Atmosphere.R * s.temperature)
@@ -131,35 +156,38 @@ def flight_state(log: FlightLog, setup: LogSetup = LogSetup(), rate: float = 10.
     if "air_speed" in d:
         put("eas", "air_speed")
     else:
-        logger.warning(f"{log.path.name}: no ARSP messages, using CTUN.As for airspeed")
+        logger.warning(f"{name}: no ARSP messages, using CTUN.As for airspeed")
         put("eas", "ctun_airspeed")
     s["eas"] *= setup.airspeed_scale
     s["airspeed_scale"] = setup.airspeed_scale
     s["tas"] = s.eas * np.sqrt(ISA_RHO0 / s.rho)
 
-    put("throttle", "ctun_throttle")  # %
+    put("throttle", "ctun_throttle", required=False)  # %
 
     for name, insts in (("prop", setup.propulsion_batteries), ("solar", setup.solar_batteries)):
         power = np.zeros_like(t)
         for i in insts:
             v, c = col("battery_voltage", i, False), col("battery_current", i, False)
             if v is None or c is None:
-                raise ValueError(f"{log.path.name}: no BAT instance {i}")
+                raise ValueError(f"{name}: no battery monitor instance {i}")
             power += _interp(src, v * c, t)
         s[f"power_{name}"] = power
     put("voltage", "battery_voltage", setup.propulsion_batteries[0])
     s["current"] = sum(_interp(src, col("battery_current", i), t) for i in setup.propulsion_batteries)
-    s["energy_used"] = sum(  # Wh drawn from the propulsion batteries
-        _interp(src, col("battery_totalenergy", i), t) for i in setup.propulsion_batteries
-    )
+    energies = [col("battery_totalenergy", i, False) for i in setup.propulsion_batteries]
+    if all(e is not None for e in energies):  # Wh drawn from the propulsion batteries, as the monitors count it
+        s["energy_used"] = sum(_interp(src, e, t) for e in energies)
+    else:  # integrated from the samples
+        p = np.nan_to_num(s.power_prop.to_numpy())
+        s["energy_used"] = np.r_[0, np.cumsum((p[1:] + p[:-1]) / 2 * np.diff(t))] / 3600
 
     for ax in "xyz":
-        put(f"acc{ax}", f"acceleration_{ax}", average=1 / rate)
+        put(f"acc{ax}", f"acceleration_{ax}", average=1 / rate, required=False)
     put("aoa", "aoa_aoa", scale=np.pi / 180, required=False)
-    if "flightmode_b" in d:
-        s["mode"] = _step(src, d.flightmode_b.to_numpy(), t)
-    if "MISE" in log:
-        s["mission_item"] = _step(log["MISE"].t.to_numpy(), log["MISE"].CNum.to_numpy(), t)
+    for out, c in (("mode", "flightmode_b"), ("mission_item", "mission_item")):
+        if c in d and d[c].notna().any():
+            ok = d[c].notna().to_numpy()
+            s[out] = _step(src[ok], d[c].to_numpy()[ok], t)
     return s
 
 

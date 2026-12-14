@@ -22,6 +22,7 @@ from importlib.metadata import PackageNotFoundError, version
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from loguru import logger
 
@@ -69,7 +70,9 @@ def _imports():
 
 @dataclass
 class FlightLog:
-    """The messages of one ArduPilot log, as parsed by ardupilot_log_reader."""
+    """The messages of one ArduPilot log, as parsed by ardupilot_log_reader.
+    `flight()` gives it as a flightdata `Flight`, with the mission item added
+    (column `mission_item`)."""
 
     path: Path
     parser: object = field(repr=False)  # ardupilot_log_reader.Ardupilot
@@ -111,6 +114,10 @@ class FlightLog:
         _, Flight = _imports()
         extra = {k: v for k, v in (EXTRA_COLUMNS | columns).items() if k in self}
         fl = Flight.from_log(self.parser, **extra)
+        if "MISE" in self:  # the mission item, held from each change (as telemetry's MISSION_CURRENT gives it)
+            m = self["MISE"].sort_values("t")
+            i = np.searchsorted(m.t.to_numpy(), fl.data.time_flight.to_numpy(), side="right") - 1
+            fl.data["mission_item"] = np.where(i >= 0, m.CNum.to_numpy()[np.clip(i, 0, None)], np.nan)
         if not columns:
             self._flight = fl
         return fl
