@@ -51,7 +51,7 @@ def test_a_mission_is_flown_and_landed():
     # loiter: 3 turns at 100 m radius
     lo = d[(d.leg_kind == "Loiter") & (d.t > d[d.leg_kind == "Loiter"].t.min() + 60)]
     rad = np.hypot(lo.x - 2000, lo.y)
-    assert rad.median() == approx(100, rel=0.1)
+    assert rad.median() == approx(100 * 1.225 / lo.rho.median(), rel=0.1)  # scaled by EAS2TAS^2, as ArduPlane does
     lo_all = d[d.leg_kind == "Loiter"]
     assert lo_all.airspeed.to_numpy() == approx(16 * np.sqrt(1.225 / lo_all.rho.to_numpy()))  # EAS commanded
     # energy: load and solar add up to the battery's

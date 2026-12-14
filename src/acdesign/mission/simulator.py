@@ -14,6 +14,9 @@ The aircraft is a point with a position (x east, y north from home, m), a height
   airspeed sensor reads EAS): the true airspeed flown is the command times
   sqrt(rho0 / rho), and times `airspeed_scale` for a sensor that reads low
   (true / logged, as flightlog.airspeed_calibration estimates it);
+- loiter radii are scaled by EAS2TAS^2 (rho0 / rho), as ArduPlane's L1
+  controller does with NAVL1_LIM_BANK 0, and turns count from reaching the
+  circle;
 - the height is held by a climb rate proportional to the height error within
   the climb and sink limits; a climb is cut back to what the propulsion can do
   (the model's propulsion_ok); the airspeed follows the commanded one at a
@@ -72,6 +75,7 @@ class SimSettings:
     loiter_radius: float = 60.0  # m, WP_LOITER_RAD
     rtl_altitude: float = 100.0  # m above home, RTL_ALTITUDE
     land_sink: float = 1.5  # m/s
+    scale_loiter_radius: bool = True  # ArduPlane with NAVL1_LIM_BANK 0: radius x EAS2TAS^2
     turn_gain: float = 0.6  # 1/s, turn rate per radian of course error
     max_time: float = 12 * 3600.0  # s
 
@@ -87,6 +91,8 @@ class SimSettings:
         out = {k: p[n] * f for k, (n, f) in names.items() if n in p and p[n] > 0}
         if "airspeed" not in out and p.get("TRIM_ARSPD_CM", 0) > 0:  # older firmware
             out["airspeed"] = p["TRIM_ARSPD_CM"] / 100
+        if p.get("NAVL1_LIM_BANK", 0) > 0:  # radius set by a bank limit instead: not simulated, kept as given
+            out["scale_loiter_radius"] = False
         if "rtl_altitude" not in out and p.get("ALT_HOLD_RTL", 0) > 0:
             out["rtl_altitude"] = p["ALT_HOLD_RTL"] / 100
         return SimSettings(**(out | kwargs))
@@ -224,6 +230,8 @@ class Simulator:
             return chi, 0.0, leg.alt, done
         if isinstance(leg, Loiter):
             R = abs(leg.radius)
+            if s.scale_loiter_radius:  # ArduPlane's L1 controller scales it with altitude
+                R *= ISA_RHO0 / float(self.env.at(a.t, a.h)["rho"])
             sgn = 1.0 if leg.radius >= 0 else -1.0  # positive: clockwise
             dx, dy = a.x - leg.x, a.y - leg.y
             r = np.hypot(dx, dy)
@@ -231,7 +239,7 @@ class Simulator:
             corr = np.arctan2(r - R, max(R / 2, 20.0))
             chi = beta + sgn * (np.pi / 2 + corr)
             ff = sgn * a.V / R if r < 1.5 * R else 0.0
-            on = r < 1.25 * R
+            on = "angle" in mem or abs(r - R) < 0.25 * R  # turns count from reaching the circle
             if on:
                 if "angle" not in mem:
                     mem["angle"], mem["last_beta"], mem["t0"] = 0.0, beta, a.t
