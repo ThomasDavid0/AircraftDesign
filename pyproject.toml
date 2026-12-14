@@ -26,6 +26,14 @@ mission = [
     "pvlib>=0.16.1",
     "acdesign[flight]",
 ]
+# the live tool: MAVLink in, a local Dash page out (works offline)
+live = [
+    "dash>=3.0",
+    "acdesign[mission]",
+]
+
+[project.scripts]
+acdesign-live = "acdesign.live.app:main"
 
 [build-system]
 requires = ["hatchling"]

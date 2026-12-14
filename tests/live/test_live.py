@@ -1,0 +1,151 @@
+"""The live tool, on the SITL telemetry log in the FlightData submodule
+(packages/FlightData/test/data/sitl_short.tlog: three minutes of the SITL
+mission at 4000 m, at Mission Planner's usual telemetry rates)."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from pytest import approx
+
+pytest.importorskip("pvlib")
+pytest.importorskip("flightdata")
+
+from acdesign.flightlog import LogSetup, flight_state  # noqa: E402
+from acdesign.live import Aircraft, LiveMonitor, Replay, bin_telemetry, find_leg, residual  # noqa: E402
+from acdesign.live.predict import best_airspeeds, loiter_done  # noqa: E402
+from acdesign.mission.battery import Battery  # noqa: E402
+from acdesign.mission.simulator import SimSettings  # noqa: E402
+from acdesign.mission.waypoints import Goto, Loiter, SetSpeed, read_waypoints  # noqa: E402
+from acdesign.performance.model import PerformanceModel  # noqa: E402
+
+ROOT = Path(__file__).parents[2]
+TLOG = ROOT / "packages" / "FlightData" / "test" / "data" / "sitl_short.tlog"
+SITL = ROOT / "examples" / "sitl"
+pytestmark = pytest.mark.skipif(not TLOG.exists(), reason="the FlightData submodule is not checked out")
+
+
+@pytest.fixture(scope="module")
+def replayed():
+    return Replay.from_tlog(TLOG, speed=None).run_all()
+
+
+@pytest.fixture(scope="module")
+def aircraft():
+    return Aircraft(PerformanceModel.load(SITL / "sitl_plane_model.json"), Battery(3, 5.0, 0.0145, reserve=0.2),
+                    mission=read_waypoints(SITL / "sitl_mission.waypoints"))  # fmt: skip
+
+
+def test_telemetry_goes_through_flight_state(replayed):
+    s = flight_state(replayed.flight(), LogSetup(), rate=5, name="tlog")
+    fly = s[s.alt > 4250]
+    assert fly.rho.median() == approx(0.79, abs=0.02)  # ISA from SCALED_PRESSURE at 4300 m
+    assert fly.tas.median() == approx(fly.eas.median() * np.sqrt(1.225 / fly.rho.median()), rel=0.01)
+    assert s.energy_used.iloc[-1] > 1 and s.throttle.max() > 50 and set(s["mode"].unique()) >= {10}
+    assert s.mission_item.max() >= 3
+
+
+def test_a_log_as_telemetry_gives_the_same_flight(replayed):
+    """bin_telemetry turns a log's Flight back into telemetry: here the
+    telemetry's own Flight, wrapped as a log, comes back the same."""
+    fl = replayed.flight()
+    rec = replayed.record
+    m = rec.mission.rename(columns=dict(seq="CNum", command="CId", frame="Frame", param1="Prm1", param2="Prm2",
+                                        param3="Prm3", param4="Prm4", lat="Lat", lon="Lng", alt="Alt"))  # fmt: skip
+    log = type("Log", (), dict(flight=lambda self: fl, params=rec.parameter_values, mission=m,
+                               instance=lambda self, *a: (_ for _ in ()).throw(KeyError("GPS"))))()  # fmt: skip
+    again = Replay(bin_telemetry(log), speed=None).run_all()
+    a = flight_state(again.flight(), LogSetup(), rate=5, name="again")
+    b = flight_state(fl, LogSetup(), rate=5, name="tlog")
+    mm = pd.merge_asof(a, b, on="t", direction="nearest", tolerance=0.11, suffixes=("_a", "_b")).dropna(subset=["alt_b"])
+    assert len(mm) > 500
+    for c, tol in (("alt", 1.0), ("tas", 0.5), ("rho", 1e-3), ("power_prop", 5.0), ("wind_e", 0.2)):
+        assert np.sqrt(np.nanmean((mm[f"{c}_a"] - mm[f"{c}_b"]) ** 2)) < tol, c
+    assert again.record.mission_complete and len(again.record.parameter_values) == len(rec.parameter_values)
+
+
+def test_find_leg_takes_the_pass_over_a_repeated_item():
+    legs = [SetSpeed(15, 2), Goto(0, 100, 0, 3), Goto(100, 100, 0, 4), Goto(0, 100, 0, 3), Goto(100, 100, 0, 4)]
+    state = pd.DataFrame(dict(mission_item=[3, 3, 4, 4, 3, 3]))
+    assert find_leg(legs, 3, state) == 3  # second time round
+    assert find_leg(legs, 4, state.iloc[:4]) == 2
+    assert find_leg(legs, 2, state) == 1  # a DO item: the next leg
+
+
+def test_loiter_done_counts_turns_on_the_circle():
+    t = np.arange(0, 100, 0.2)
+    leg = Loiter(0.0, 0.0, 4000.0, 100.0, turns=3)
+    rho = 1.225 * np.ones_like(t)
+    ang = np.where(t < 10, 0, (t - 10) * 2 * np.pi / 40)  # 10 s getting there, then 40 s a turn
+    r = np.where(t < 10, 300 - 20 * t, 100)
+    run = pd.DataFrame(dict(t=t, rho=rho))
+    turns, secs = loiter_done(leg, run, r * np.sin(ang), r * np.cos(ang), SimSettings())
+    assert turns == approx(90 / 40, abs=0.05) and secs == approx(90, abs=1.5)  # on the circle from 25 m out
+
+
+def test_best_airspeed_is_faster_into_the_wind(aircraft):
+    m = aircraft.model
+    calm = best_airspeeds(m, 0.8, 260.0, None, 0.0, 0.0, {"leg": 0.0})
+    into = best_airspeeds(m, 0.8, 260.0, None, 0.0, -8.0, {"leg": 0.0})  # wind from the north, flying north
+    down = best_airspeeds(m, 0.8, 260.0, None, 0.0, 8.0, {"leg": 0.0})
+    assert down["leg_eas"] <= calm["leg_eas"] < into["leg_eas"]
+    assert calm["endurance_eas"] <= calm["leg_eas"]
+
+
+def test_the_residual_alarms_on_a_drift():
+    t = np.arange(0, 900, 0.2)
+    rep = pd.DataFrame(dict(t=t, load_low=90.0, load_likely=100.0, load_high=112.0, solar_likely=0.0, power_solar=0.0))
+    ok = residual(rep.assign(power_prop=103.0))
+    assert ok["ready"] and not ok["alarm"] and ok["flight"]["ratio"] == approx(1.03)
+    bad = residual(rep.assign(power_prop=np.where(t > 400, 130.0, 100.0)))
+    assert bad["alarm"] and "above the model's high end" in bad["status"]
+
+
+def test_the_monitor_estimates_and_predicts_the_rest_of_the_mission(replayed, aircraft):
+    mon = LiveMonitor(replayed, aircraft)
+    lt = mon.update()
+    est = lt["estimate"]
+    assert est["airborne"] and est["mode"] == "AUTO" and est["height"] > 250
+    assert est["wind_speed"] == approx(5.0, abs=0.7) and est["wind_from"] == approx(270, abs=10)
+    assert 0 < est["soc_count"] < 1 and est["energy_net"] == approx(est["energy_load"])
+    t = time.perf_counter()
+    pred = mon.predict()
+    assert time.perf_counter() - t < 5
+    s = pred.summary.set_index("end")
+    assert "from item" in pred.plan and set(s.index) >= {"low", "likely", "high"}
+    assert (s.reason == "mission complete").all()
+    assert s.loc["likely", "soc_end"] < est["soc_count"]
+    assert s.loc["low", "energy_battery_wh"] <= s.loc["likely", "energy_battery_wh"] <= s.loc["high", "energy_battery_wh"]
+    # SITL's whole mission is about 15 minutes; three are flown
+    assert 8 < s.loc["likely", "minutes_left"] < 16
+
+
+def test_an_aircraft_file(tmp_path):
+    f = tmp_path / "ac.json"
+    f.write_text(json.dumps(dict(model=str(SITL / "sitl_plane_model.json"), waypoints=str(SITL / "sitl_mission.waypoints"),
+                                 battery=dict(cells=3, capacity=5.0, resistance=0.0145, chemistry="flat", voltage=4.2),
+                                 propulsion_batteries=[0], airspeed_scale=1.02)))  # fmt: skip
+    ac = Aircraft.from_json(f)
+    assert ac.battery.open_circuit(0.1) == approx(12.6) and ac.setup.airspeed_scale == 1.02
+    assert ac.mission is not None and len(ac.mission.items) == 12
+
+
+def test_the_dashboard_builds(replayed, aircraft):
+    pytest.importorskip("dash")
+    from acdesign.live.app import figures, make_app
+
+    mon = LiveMonitor(replayed, aircraft)
+    mon.update()
+    mon.predict()
+    figs = figures(mon.latest)
+    assert set(figs) == {"map", "power", "residual", "height", "soc"} and len(figs["map"].data) >= 4
+    app = make_app(mon)
+    assert app.layout is not None
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(pytest.main([__file__, "-q"]))
