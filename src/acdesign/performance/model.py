@@ -309,7 +309,9 @@ class PerformanceModel:
             **polar.flags(cl, re),
         )
         out["feasible"] = (out["stall_margin"] > 1) & out["propulsion_ok"]
-        return {k: np.broadcast_to(v, np.broadcast(*out.values()).shape) for k, v in out.items()}
+        shape = np.broadcast_shapes(*(np.shape(v) for v in out.values()))
+        # broadcast only what needs it: the simulator calls this every step with scalars
+        return {k: v if np.shape(v) == shape else np.broadcast_to(v, shape) for k, v in out.items()}
 
     def sink_rate(self, airspeed, rho, temperature=None, mass=None, load_factor=1.0, end: str = "likely"):
         """Still-air sink rate (m/s, positive down) in a steady glide, motor off."""

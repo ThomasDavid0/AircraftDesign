@@ -53,6 +53,8 @@ body {{ margin: 0; background: {SURFACE}; color: {INK}; font-family: system-ui, 
 .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 8px; }}
 .card {{ background: white; border: 1px solid {GRID}; border-radius: 6px; padding: 8px 12px; }}
 .card h2 {{ font-size: 14px; margin: 2px 0 6px; }}
+.wide {{ grid-column: span 2; }}
+@media (max-width: 760px) {{ .wide {{ grid-column: auto; }} .charts {{ grid-template-columns: 1fr; }} }}
 table {{ border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }}
 th, td {{ text-align: right; padding: 3px 6px; border-bottom: 1px solid {GRID}; }}
 th:first-child, td:first-child {{ text-align: left; }}
@@ -200,7 +202,7 @@ def make_app(monitor: LiveMonitor, refresh: float = 2.0):
         html.Div(id="alarms", className="alarms"),
         html.Div(id="tiles", className="tiles"),
         html.Div(className="cards", children=[
-            html.Div(className="card", children=[html.H2("Forward prediction"), html.Div(id="plan", className="muted"),
+            html.Div(className="card wide", children=[html.H2("Forward prediction"), html.Div(id="plan", className="muted"),
                                                   html.Div(id="prediction")]),
             html.Div(className="card", children=[html.H2("Best airspeed in this wind (likely)"), html.Div(id="best")]),
             html.Div(className="card", children=[html.H2("Model against measurement"), html.Div(id="model")]),
@@ -270,6 +272,11 @@ def make_app(monitor: LiveMonitor, refresh: float = 2.0):
         if pred is not None and len(pred.summary):
             plan = pred.plan
             sm = pred.summary.copy()
+            ends = sorted(set(sm.reason) - {"mission complete"})
+            if ends:
+                plan += f" · stops early: {', '.join(ends)}"
+            if pred.cloud != 1.0:
+                plan += f" · sun at {pred.cloud:.0%} of clear sky (as measured)"
             sm["soc_end"] = 100 * sm.soc_end
             nxt = []
             for end in sm.end:
@@ -277,9 +284,9 @@ def make_app(monitor: LiveMonitor, refresh: float = 2.0):
                 nxt.append("ok" if len(lg) and lg.ok.all() else "; ".join(p for p in lg.problems if p) or "-")
             sm["next"] = nxt
             prediction = table(sm, {"end": ("end", "{}"), "soc_end": ("SoC at end %", "{:.0f}"),
-                                    "margin_wh": ("over reserve Wh", "{:.1f}"), "minutes_left": ("to end min", "{:.1f}"),
-                                    "pnr_minutes": ("no return in min", "{:.1f}"), "next": ("next legs", "{}"),
-                                    "reason": ("ends", "{}")},
+                                    "margin_wh": ("over reserve Wh", "{:.1f}"),
+                                    "minutes_to_landing": ("to landing min", "{:.1f}"),
+                                    "pnr_minutes": ("no return in min", "{:.1f}"), "next": ("next legs", "{}")},
                                bad=lambda c, r: (c == "margin_wh" and r.margin_wh < 0) or (
                                    c == "pnr_minutes" and r.pnr_minutes < 5) or (c == "next" and r.next != "ok"))  # fmt: skip
             b = pred.best

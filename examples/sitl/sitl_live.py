@@ -86,7 +86,9 @@ def fly(speedup: float, minutes: float, via: str, out: str, record_path: Path | 
     run = Path(tempfile.mkdtemp(prefix="sitl_live_"))
     # stream rates are read at boot: SERIALn's are MAV{n+1}_* in ArduPilot 4.7 (SRn_* before)
     rates = run / "rates.parm"
-    rates.write_text("".join(f"MAV{n + 1}_{k} {v}\n" for n in (0, 1, 2) for k, v in RATES.items()))
+    rates.write_text("".join(f"MAV{n + 1}_{k} {v}\n" for n in (0, 1, 2) for k, v in RATES.items())
+                     # flat ground: a ground station supplies terrain (Mission Planner does), and the site is in hills
+                     + "TERRAIN_ENABLE 0\nSIM_TERRAIN 0\n")
     args = [str(binary), "--model", "plane", "--speedup", str(speedup), "--wipe", "--defaults", f"{defaults},{rates}",
             "--home", ",".join(map(str, HOME)), "-I0"]  # fmt: skip
     args += ["--serial1", f"udpclient:{out}" if via == "sitl" else "udpclient:127.0.0.1:14551"]

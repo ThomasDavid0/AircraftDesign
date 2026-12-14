@@ -19,7 +19,9 @@ puts its growing `Flight` through `flight_state` (as a log is) and works out:
   clear-sky model;
 - every `predict_every` seconds in its own thread, the forward prediction
   (predict.py): the simulator from the current state over the rest of the
-  mission.
+  mission, at most `horizon` seconds ahead, in the current wind and with the
+  sun cut by the measured over clear-sky solar power of the last five minutes
+  (the residual itself stays against the clear sky).
 
 `latest` is the newest of each, replaced whole (so other threads can read it).
 Nothing is sent to the aircraft.
@@ -27,6 +29,7 @@ Nothing is sent to the aircraft.
 
 from __future__ import annotations
 
+import copy
 import threading
 import time
 import traceback
@@ -262,10 +265,12 @@ class LiveMonitor:
     """The live tool's loop over a source; see the module docstring."""
 
     def __init__(self, source, aircraft: Aircraft, rate: float = 5.0, update_every: float = 1.0,
-                 predict_every: float = 5.0, sim_dt: float = 2.0, residual_limits: ResidualLimits = ResidualLimits()):  # fmt: skip
+                 predict_every: float = 5.0, sim_dt: float = 2.0, residual_limits: ResidualLimits = ResidualLimits(),
+                 horizon: float = 2 * 3600.0):  # fmt: skip
         self.source, self.ac = source, aircraft
         self.rate, self.update_every, self.predict_every, self.sim_dt = rate, update_every, predict_every, sim_dt
         self.residual_limits = residual_limits
+        self.horizon = horizon  # s, the forward prediction stops there
         self.latest: dict = dict(status="waiting for telemetry", estimate=None, prediction=None, calibration=None,
                                  residual=None, state=None, errors=[])  # fmt: skip
         self.env: MissionEnvironment | None = None
@@ -366,21 +371,30 @@ class LiveMonitor:
         if state is None or est is None or self.env is None:
             return None
         with self._predict_lock:
+            # the prediction's own environment: the current wind and the cloud seen; the monitor's stays clear sky
+            env = copy.copy(self.env)
             recent = state[state.t > state.t.iloc[-1] - 600].dropna(subset=["wind_e", "wind_n"]) if "wind_e" in state else []
             if len(recent) >= 20:
                 try:
-                    self.env.wind = WindProfile.from_state(recent, bin_height=100.0, min_samples=20)
+                    env.wind = WindProfile.from_state(recent, bin_height=100.0, min_samples=20)
                 except ValueError:
                     pass
             res = lt.get("residual") or {}
             measured = res.get("flight", {}).get("ratio") if res.get("ready") and res["flight"]["seconds"] > 300 else None
-            if self.env.sun is not None and res.get("ready"):
+            if measured is not None and abs(measured - 1) < 0.02:
+                measured = None  # no different from the likely end
+            cloud = 1.0
+            if env.sun is not None and res.get("ready"):
                 sr = res.get("last_300s", {}).get("solar_ratio", np.nan)
                 if np.isfinite(sr):
-                    self.env.sun.cloud = float(np.clip(sr, 0.05, 1.2))
-            settings = SimSettings.from_params(self.params(), dt=self.sim_dt, airspeed_scale=self.ac.setup.airspeed_scale)
-            pred = forward_prediction(self.ac.model, self.ac.battery, self.env, settings, self.mission(), state, est,
+                    cloud = float(np.clip(sr, 0.05, 1.2))
+                    env.sun = copy.copy(env.sun)
+                    env.sun.cloud = cloud
+            settings = SimSettings.from_params(self.params(), dt=self.sim_dt, airspeed_scale=self.ac.setup.airspeed_scale,
+                                               max_time=self.horizon)  # fmt: skip
+            pred = forward_prediction(self.ac.model, self.ac.battery, env, settings, self.mission(), state, est,
                                       t_env=est["t"] - self._t_env0, mass=self.ac.mass, measured_ratio=measured)  # fmt: skip
+            pred.cloud = cloud
         self.latest = self.latest | dict(prediction=pred)
         return pred
 

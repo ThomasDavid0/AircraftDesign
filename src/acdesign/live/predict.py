@@ -49,6 +49,7 @@ class Prediction:
     alarms: list[str] = field(default_factory=list)
     t: float = np.nan  # state time it is from
     seconds: float = np.nan  # how long it took
+    cloud: float = 1.0  # the fraction of the clear-sky sun it was run with
 
 
 def _local(state: pd.DataFrame, home: g.GPS) -> tuple[np.ndarray, np.ndarray]:

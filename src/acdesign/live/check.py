@@ -20,16 +20,17 @@ from .monitor import Aircraft, LiveMonitor
 
 
 def replay_check(source, aircraft: Aircraft, every: float = 60.0, horizons=(300.0, 600.0),
-                 rate: float = 5.0) -> tuple[pd.DataFrame, LiveMonitor]:  # fmt: skip
-    """(one row per prediction, the monitor at the end of the replay)."""
-    mon = LiveMonitor(source, aircraft, rate=rate)
+                 rate: float = 5.0, start: float = 60.0, **kwargs) -> tuple[pd.DataFrame, LiveMonitor]:  # fmt: skip
+    """(one row per prediction from `start` s into the recording, the monitor
+    at the end of the replay). kwargs go to LiveMonitor."""
+    mon = LiveMonitor(source, aircraft, rate=rate, **kwargs)
     rows, preds = [], []
     t_next = None
     t0 = source.t0
     while not source.done:
         if t_next is None:
-            source.feed_until(t0 + 60.0)
-            t_next = 60.0
+            source.feed_until(t0 + start)
+            t_next = start
         else:
             source.feed_until(t0 + t_next)
         t_next += every
@@ -43,7 +44,7 @@ def replay_check(source, aircraft: Aircraft, every: float = 60.0, horizons=(300.
         s = pred.summary.set_index("end")
         res = lt.get("residual") or {}
         row = dict(t=est["t"], mode=est["mode"], item=est["mission_item"], soc=est["soc_count"],
-                   energy_net=est["energy_net"], plan=pred.plan, seconds=pred.seconds,
+                   energy_net=est["energy_net"], plan=pred.plan, seconds=pred.seconds, cloud=pred.cloud,
                    ratio_flight=res.get("flight", {}).get("ratio", np.nan), alarm=bool(lt.get("alarms")))  # fmt: skip
         for end in s.index:
             row[f"{end}_minutes_left"] = s.loc[end, "minutes_left"]
