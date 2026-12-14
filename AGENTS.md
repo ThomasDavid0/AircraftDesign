@@ -17,14 +17,15 @@ The repository is public on GitHub (ThomasDavid0/AircraftDesign).
 | `src/acdesign/avl/` | Running AVL, its keywords and parsing its output |
 | `src/acdesign/performance/` | Drag items and flight calibration (`drag.py`), bodies (`aero.py`), propeller and propulsion system |
 | `src/acdesign/flightlog/` | ArduPilot logs through PyFlightCoach: `FlightLog`, `flight_state` (from any flightdata `Flight`), airspeed calibration, steady windows |
-| `src/acdesign/mission/` | Mission environment (air, wind, sun), battery, `.waypoints`, simulator, feasibility, replay |
+| `src/acdesign/mission/` | Mission environment (air, wind, sun), forecasts (Open-Meteo, cached for offline use), battery, `.waypoints` and scripted paths (`Pattern`), simulator, feasibility, Monte Carlo, optimisation, replay |
 | `src/acdesign/live/` | The live tool: telemetry sources and replay, state estimate, forward prediction, model residual, Dash page (`acdesign-live`) |
 | `src/acdesign/solar_wing.py` | Wings tiled with solar cells, and the mission arithmetic |
 | `src/acdesign/atmosphere.py` | Standard atmosphere, including viscosity |
 | `src/acdesign/data/` | Package data: atmosphere table, AVL keywords, UIUC airfoils and polars, mass budget |
 | `examples/solar_plane/mace0/` | MACE0 model and its comparison with flight tests |
 | `examples/solar_plane/mace2/` | MACE2 design options 1-3, their sweeps and the performance summary |
-| `examples/sitl/` | ArduPlane SITL: calibration flight and fit, the SITL mission against its prediction, telemetry out for the live tool |
+| `examples/sitl/` | ArduPlane SITL: calibration flight and fit, the SITL mission and a Lua scripted path against their predictions, telemetry out for the live tool |
+| `examples/february/` | A February mission at the stand-in Chile site: feasibility, Monte Carlo and an optimised plan |
 | `examples/f3a/` | F3A aerobatic model in AVL |
 | `tests/` | pytest suite |
 | `docs/` | Reviews, plans, tasks and the work board |

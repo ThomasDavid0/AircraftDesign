@@ -1,0 +1,3 @@
+february_optimised_predicted.waypoints: launch 13.12 h local on 2027-02-10
+item 7: pattern low, a scripted path (60 min of circles of 150 m at 12.0 m/s EAS), here as a timed loiter
+item 9: pattern top, a scripted path (60 min of circles of 150 m at 12.0 m/s EAS), here as a timed loiter

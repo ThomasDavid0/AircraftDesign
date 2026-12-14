@@ -82,3 +82,17 @@ def test_optimise_finds_the_top_within_bounds():
     assert r.best.y == approx(-0.4, abs=0.01) and r.best.z == 5.0
     assert r.score == approx(-0.09 - 5, abs=1e-3) and r.evaluations < 200
     assert np.all(np.diff(r.history.best_so_far) >= 0)
+
+
+def test_a_pool_runs_plans_with_fixed_draws():
+    import pandas as pd
+
+    from acdesign.mission.monte_carlo import MonteCarloPool
+
+    draws = pd.DataFrame(dict(u_polar=[-1.0, 1.0], u_propulsion=[-1.0, 1.0], u_solar=[-1.0, 1.0], member=[0, 0]))
+    with MonteCarloPool(spread_model(), BATTERY, env(), SimSettings(airspeed=15, dt=2.0), workers=1) as pool:
+        a = pool.run(LEGS, draws=draws)
+        b = pool.run(LEGS[:3] + LEGS[-1:], draws=draws)  # a shorter plan in the same pool
+    assert list(a.samples.draw) == [0, 1]
+    assert a.samples.energy_battery_wh[0] < a.samples.energy_battery_wh[1]  # low end, high end
+    assert b.samples.duration_min[1] < a.samples.duration_min[1]

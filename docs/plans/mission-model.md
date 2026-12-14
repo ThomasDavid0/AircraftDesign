@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: check the phase 3 results (try acdesign-live on SITL or a replay); PYPI_TOKEN for geometry and FlightData still pending, then agent merges FlightData mavlink, releases and raises the floors"
+next: "User: check the phase 3 and 5 results (the February plan, the forecast in acdesign-live, the SITL scripted path); PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
 updated: 2026-12-14
 where: "branch mission-model; FlightData branch mavlink"
 ---
@@ -539,6 +539,193 @@ when the ground station downloads it while the tool listens), forecasts in
 the prediction (phase 5), a takeoff ground roll and ArduPlane's TECS in the
 simulator, and recalibrating the model itself on the fly (the "measured" end
 scales the power instead).
+
+## Phase 5 results (2026-12-14)
+
+Built on branch `mission-model`, in `acdesign.mission` (`forecast`,
+`monte_carlo`, `optimise`) and the live tool; no new dependencies (HTTP with
+the standard library's urllib). Weather data by Open-Meteo.com (CC BY 4.0).
+
+- **Forecasts** (`mission.forecast`): Open-Meteo, no key. Wind, temperature
+  and geopotential height on the pressure levels from the ground to about
+  3.6 km above it (600-400 hPa, 4.4-7.6 km, at the stand-in site), wind at
+  10 m, cloud cover and the global irradiance, hourly. Three kinds, held alike
+  with a member axis: the deterministic forecast (16 days), the ECMWF IFS
+  ensemble (51 members, 15 days) and "analogue" days (the same date +-14 days
+  in past years, from the historical forecast archive: the season's spread,
+  for planning further ahead than a forecast reaches). Into the
+  `MissionEnvironment`: a `WindProfile` against height and time; the ISA
+  temperature offset and sea-level pressure fitted to the levels (density
+  within 1-2% rms of the levels'; the altiplano in February is 18-21 K warmer
+  than the ISA); and the cloud factor against time, the forecast's irradiance
+  over pvlib's clear sky. The weather model's own clear sky is 12-17% below
+  pvlib's Ineichen at the stand-in site in clear hours (forecast 0.87,
+  ensemble 0.89, archive 0.83-0.84), so the factor is divided by that ratio,
+  measured in each download (its brightest hours where there are no clear
+  ones: 0.90 at the Kenya site). Each download is cached to a JSON file
+  (ACDESIGN_CACHE/forecasts, or a folder of your choice) with the hours it
+  holds; a cached one is used when it is new enough (3 h; an archive one at
+  any age), offline, or when the download fails, and its age is logged
+  whenever it is used ("fetched 2026-12-14 11:30 UTC, 3.2 h old").
+- **Live prediction with the forecast** (`LiveMonitor(forecast=...)`,
+  `acdesign-live --forecast FILE|auto`): the forecast's wind, air and cloud
+  ahead, with ArduPilot's wind and the measured solar fraction now; the
+  difference fades over `wind_tau` (1 h) and `cloud_tau` (30 min) ahead
+  (`blend_wind`, `blend_cloud`). "auto" fetches (or takes from the cache) the
+  forecast for the home site and the flight's time, the archive for a
+  replayed old log. The dashboard shows the forecast and its age.
+- **Monte Carlo** (`mission.monte_carlo`): each part of the model (polar,
+  propulsion, solar efficiency) drawn on its own between its low, likely and
+  high ends (triangular, mode at likely), and the forecast's member drawn,
+  one simulator run per draw in worker processes. It gives the probability
+  of landing above the reserve, of never going below it in flight (a solar
+  aircraft can dip below and recharge), of each leg being feasible, the
+  margin's percentiles, the draws that did worst and the rank correlation of
+  the lowest margin with each part and each member's weather.
+  `MonteCarloPool` keeps the workers with the model and environments for
+  many plans (an optimiser's), and takes fixed draws.
+- **Optimisation** (`mission.optimise`): a bounded compass search over a plan
+  dataclass with cached evaluations; the objective is the caller's.
+- **Simulator**: a plain-Python path for one point in the environment and
+  solar lookups (same results to 1e-13; a 2.7 h mission at 2 s steps from 2.2
+  to 0.9 s); a launch time on the environment's time base (`t0`, also in
+  `feasibility`); a `Pattern` flies at its own airspeed and a fixed radius
+  (not scaled with altitude as ArduPlane's loiters are), and the airspeed
+  goes back to the one before it afterwards. 2 s steps agree with 1 s within
+  0.3% of the energy; 4 s steps drift by 2%.
+- **Scripted paths**: NAV_SCRIPT_TIME items are read as Patterns through a
+  describer per script command (`circles_script`; an aircraft file names it
+  as `"scripts": {"1": "circles"}`), and a live prediction that starts on a
+  Pattern takes off the time flown. Environments pickle (the flightdata wind
+  model is rebuilt), for worker processes on Windows too.
+
+**A February plan at the stand-in site** (`examples/february/february_plan.py`).
+The aircraft is MACE0, the only one with a model (MACE2 waits on phase 4):
+the hybrid model (decision 10), with two 4S 5 Ah packs as assumed in phase 2
+and a 20% reserve (29 Wh above the empty end). A forecast does not reach
+February yet, so the weather is the analogue days: 10 February +-14 days in
+2024-2026, 87 members, from the archive; in the median the air is 19.7 K
+warmer than the ISA, the wind 2-3 m/s at 4.4-6.6 km, and the late morning's
+cloud factor 0.97 (5% of days below 0.6, the afternoon's convection). The
+mission: take off, climb in circles over home to 6000 m, fly 5 km east, two
+hours of a scripted pattern (circles) at 6000 m, home at that height, down in
+circles, land: 2 h 40 min. The script's patterns go into the .waypoints as
+timed loiters, with a note of what the script flies.
+
+| | Base plan | Optimised in the median weather | Optimised over the weather's spread |
+| --- | --- | --- | --- |
+| Launch, local | 10:00 | 13:08 | 12:00 |
+| EAS climb / transit / pattern (m/s) | 12 / 13 / 12 | 11.5 / 11.5 / 12 | 11.8 / 11.5 / 11.5 |
+| Pattern radius | 150 m | 150 m | 400 m (the search's bound) |
+| Median weather, high end: lowest margin in flight | 25 Wh | 76 Wh | 73 Wh |
+| Median weather, low / likely / high: margin at landing | 124 / 124 / 52 Wh | 124 / 124 / 115 Wh | 124 / 124 / 124 Wh |
+| Monte Carlo, 200 draws: lands above the reserve | 98% | 96% | 98% |
+| never below the reserve in flight | 96% | 96% | 97% |
+| every leg feasible | 95% | 97% | 95% |
+| battery empty | 2 | 6 | 3 |
+| lowest margin in flight: 5th / 10th / 50th percentile | 6 / 34 / 61 Wh | 16 / 53 / 88 Wh | 65 / 75 / 85 Wh |
+
+(124 Wh is a full battery's margin. Point of no return: the base plan's at
+the high end is 276 min, after landing; the optimised plans have none.)
+
+- In the median weather MACE0 is solar-positive at 6000 m in February: the
+  load is 370 Wh and the sun gives 380 Wh over the base plan at the likely
+  end, so the battery's lowest point is the climb, and the plan's question is
+  when to launch.
+- Optimising the plan in the median weather moves the launch to 13:08, where
+  the median sun is best, and the Monte Carlo shows the cost: the afternoon's
+  cloudy days (members with a cloud factor of 0.35-0.4) empty the battery in
+  6 of 200 draws against 2. Optimised over the spread instead (the 10th
+  percentile, over every third member, of the lowest margin with the model at
+  its high end), it launches at 12:00, slows to 11.5-11.8 m/s and flies wider
+  circles (less bank): the 5th percentile of the lowest margin goes from 6 to
+  65 Wh, landing above the reserve stays at 98%, and the failures are two
+  overcast days (cloud factor about 0.5) on which no launch time of this
+  mission works.
+- Climbing to store solar energy as height did not pay in this mission: the
+  top stayed at 6000 m, since the battery is full by the end on most days
+  anyway.
+- What the lowest margin hangs on (rank correlation): the day's cloud (+0.7),
+  the propulsion's end (-0.5), the 10 m wind (+0.6: windy days are the clear
+  ones), the solar efficiency's end (-0.4). 3-5% of draws have a leg with a
+  ground speed under 3 m/s: windy days at 11.5 m/s EAS.
+- Times: a run is 0.9 s, the Monte Carlo 35-40 s on 15 workers, the
+  optimisation 6 min (64 plans, 29 runs each).
+- The predicted model (the committed outputs: `examples/february/*_predicted*`)
+  lands above the reserve in every draw, as it reads about 1.5x low in power;
+  the hybrid's outputs stay in the excluded flight_test_data.
+
+**SITL cross-check of a scripted path** (`examples/sitl/sitl_pattern.py`,
+`scripts/pattern_circles.lua`, `sitl_pattern_comparison.csv`): a Lua script
+flies NAV_SCRIPT_TIME items as circles of a fixed radius about the waypoint
+before them, at an airspeed and height given in the item, for a time it ends
+itself (the item's own timeout is 8 bits, at most 255 s: a first run's 480 s
+items ended at 224 s). It commands body rates and throttle: the bank for the
+ground track's turn, pitch for the climb the height error asks, and a PI loop
+on the airspeed. The mission at the 4000 m site in a 5 m/s westerly has two
+8-minute script items (150 m at 16 m/s, 400 m up; 250 m anticlockwise at
+22 m/s, 500 m up), flown in ArduPlane SITL and by the simulator as the
+Patterns that describe them, with the SITL plane's model:
+
+| | SITL | Simulator |
+| --- | ---: | ---: |
+| Circle 1: radius (10-90%) | 151.4 m (150.9-151.7) | 150.4 m (143-159) |
+| Circle 2: radius (10-90%) | 251.8 m (251.5-252.1) | 251.8 m (245-260) |
+| Heights, airspeeds | 400.1 / 500.1 m, 16.0 / 22.0 m/s | as set |
+| Median bank | 15.9 / 18.8 deg | 13.3 / 16.0 deg |
+| Script items: time, energy | 16.0 min, 10.81 Wh | 16.3 min, 11.28 Wh |
+| All items in AUTO: time, energy | 21.1 min, 13.68 Wh | 21.9 min, 14.40 Wh |
+
+SITL over predicted energy is 0.96 on the script items (0.97 and 0.96 each)
+and 0.95 over the mission. The script holds its circle in the wind by banking
+for the ground speed; the simulator banks for the airspeed, so its bank is
+2-3 degrees less on average. The SITL mission of phase 2 does not move
+(1.010 and 1.020).
+
+**The forecast on MACE0's Kenya flight** (`mace0_live_check.py`, printed
+only): kenya_1 replayed through the live path every 60 s, the likely battery
+energy over the next 10 minutes against what the log drew, with Open-Meteo's
+archived forecast for the place and day. Over the AUTO loiter (20
+predictions):
+
+| Prediction's sun | rms error | Early loiter, mean error | Late loiter, mean error |
+| --- | ---: | ---: | ---: |
+| Measured ratio of the last 5 min, held (phase 3) | 6.5 Wh | -7.4 Wh | -0.7 Wh |
+| Forecast, the measurement now fading over 30 min (the default) | 6.9 Wh | -7.8 Wh | -1.7 Wh |
+| Forecast alone | 6.8 Wh | -6.1 Wh | -7.5 Wh |
+| Measured ratio kept, shaped by the forecast | 7.1 Wh | -8.1 Wh | -1.3 Wh |
+
+The forecast does not do better on this flight. Its cloud factor is about 1.0
+through the loiter (once normalised; no change forecast), while the measured
+solar over the clear-sky model went from 0.80 to 1.20 (the cap) as the sun
+rose. Early in the loiter every version says the battery holds level where it
+gained 7-10 Wh; late, the held measurement (at the cap) is right and the
+forecast alone is not, because the cells gave 20% more than the model's
+clear-sky power, which no cloud forecast can supply. So the weak part is the
+level of the solar model on this flight, not the cloud ahead: a 30-minute
+loiter cannot show the hours-ahead cloud a forecast is for. Before the
+forecast's clear sky was normalised (no clear hours at the Kenya site), the
+forecast alone was worse (8.8 Wh rms).
+
+Not in phase 5:
+
+- MACE2: the plan flies MACE0 until MACE2 has a model (phase 4); the script
+  reruns with another model and battery.
+- The exact Chile site (decision 5): `SITE` in the February script and the
+  forecast cache are per site.
+- The live tool takes the forecast's median member only; the ensemble's
+  spread goes into the Monte Carlo before the flight, not into the live
+  prediction.
+- The cloud factor is the ground's: an aircraft above low cloud gets more sun
+  than it says. The temperature offset is one number per window (fitted over
+  the levels), not against time.
+- On Kenya the solar model's level, not the cloud, is what the live
+  prediction misses; the measured solar over the clear-sky model is capped at
+  1.2 and was at the cap late in the loiter.
+- Paths other than circles in the Lua script (figures, lines); the simulator's
+  Loiter banks for the airspeed where the script banks for the ground speed
+  (2-3 degrees less bank at 5 m/s of wind).
+- Forecast-driven replanning in flight (the optimiser runs before the flight).
 
 ## Decisions
 

@@ -130,8 +130,9 @@ def _init(job: dict):
     _JOB.update(job)
 
 
-def _one(row: dict) -> tuple[dict, pd.DataFrame]:
-    j = _JOB
+def _one(item: tuple[dict, dict]) -> tuple[dict, pd.DataFrame]:
+    row, call = item
+    j = _JOB | call
     model = blended_model(j["model"], row["u_polar"], row["u_propulsion"], row["u_solar"])
     sim = Simulator(model, j["battery"], j["envs"][int(row["member"])], j["settings"], j["mass"])
     run = sim.run(j["legs"], "likely", j["soc0"], j["heading0"], t0=j["t0"])
@@ -236,6 +237,54 @@ class MonteCarloReport:
         return "\n".join(lines)
 
 
+class MonteCarloPool:
+    """Worker processes holding the model, battery, environments and settings,
+    for running many missions (an optimiser's plans) without sending them
+    again: `run(legs, ...)` is monte_carlo for one plan. Use as a context
+    manager, or close() it."""
+
+    def __init__(self, model: PerformanceModel, battery: Battery, envs, settings: SimSettings,
+                 mass: float | None = None, limits: FeasibilityLimits = LIMITS, workers: int | None = None):  # fmt: skip
+        self.envs = [envs] if isinstance(envs, MissionEnvironment) else list(envs)
+        self.job = dict(model=model, battery=battery, envs=self.envs, settings=settings, mass=mass, limits=limits)
+        self.workers = max((os.cpu_count() or 2) - 1, 1) if workers is None else workers
+        self._ex = None
+        if self.workers > 1:
+            self._ex = ProcessPoolExecutor(self.workers, initializer=_init, initargs=(self.job,))
+
+    def run(self, legs: list, n: int = 200, t0: float = 0.0, soc0: float = 1.0, heading0: float = 0.0,
+            dist: str = "triangular", seed: int = 0, pnr: bool = False, weather: pd.DataFrame | None = None,
+            draws: pd.DataFrame | None = None) -> MonteCarloReport:  # fmt: skip
+        """n random draws, or the given draws (u_polar, u_propulsion, u_solar,
+        member; e.g. every part at an end over chosen members)."""
+        draws = draw(n, len(self.envs), dist, seed) if draws is None else draws.reset_index(drop=True).copy()
+        draws["draw"] = np.arange(len(draws))
+        call = dict(legs=legs, t0=t0, soc0=soc0, heading0=heading0, pnr=pnr)
+        items = [(r, call) for r in draws.to_dict("records")]
+        t_start = time.perf_counter()
+        if self._ex is None or len(items) < 4:
+            _init(self.job)
+            results = [_one(it) for it in items]
+        else:
+            chunk = max(len(items) // (self.workers * 4), 1)
+            results = list(self._ex.map(_one, items, chunksize=chunk))
+        seconds = time.perf_counter() - t_start
+        samples = pd.DataFrame([r for r, _ in results])
+        legs_df = pd.concat([lc for _, lc in results], ignore_index=True)
+        return MonteCarloReport(samples, legs_df, weather, seconds)
+
+    def close(self):
+        if self._ex is not None:
+            self._ex.shutdown()
+            self._ex = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
 def monte_carlo(
     model: PerformanceModel,
     battery: Battery,
@@ -253,27 +302,13 @@ def monte_carlo(
     workers: int | None = None,
     pnr: bool = False,
     weather: pd.DataFrame | None = None,
+    draws: pd.DataFrame | None = None,
 ) -> MonteCarloReport:
     """n draws of the mission (see the module docstring). envs is one
     environment or one per forecast member (Forecast.environments); weather is
-    the forecast's per-member summary (Forecast.summary) for the correlations."""
-    envs = [envs] if isinstance(envs, MissionEnvironment) else list(envs)
-    draws = draw(n, len(envs), dist, seed)
-    draws["draw"] = np.arange(n)
-    job = dict(model=model, battery=battery, envs=envs, settings=settings, legs=legs, t0=t0, mass=mass, soc0=soc0,
-               heading0=heading0, limits=limits, pnr=pnr)  # fmt: skip
-    rows = draws.to_dict("records")
-    workers = max((os.cpu_count() or 2) - 1, 1) if workers is None else workers
-    t_start = time.perf_counter()
-    if workers <= 1 or n < 4:
-        _init(job)
-        results = [_one(r) for r in rows]
-    else:
-        chunk = max(n // (workers * 4), 1)
-        with ProcessPoolExecutor(workers, initializer=_init, initargs=(job,)) as ex:
-            results = list(ex.map(_one, rows, chunksize=chunk))
-    seconds = time.perf_counter() - t_start
-    logger.info(f"Monte Carlo: {n} draws in {seconds:.1f} s on {workers} worker(s)")
-    samples = pd.DataFrame([r for r, _ in results])
-    legs_df = pd.concat([lc for _, lc in results], ignore_index=True)
-    return MonteCarloReport(samples, legs_df, weather, seconds)
+    the forecast's per-member summary (Forecast.summary) for the correlations.
+    draws, if given, replaces the random ones."""
+    with MonteCarloPool(model, battery, envs, settings, mass, limits, workers if n >= 4 else 1) as pool:
+        rep = pool.run(legs, n, t0, soc0, heading0, dist, seed, pnr, weather, draws)
+    logger.info(f"Monte Carlo: {len(rep.samples)} draws in {rep.seconds:.1f} s on {pool.workers} worker(s)")
+    return rep

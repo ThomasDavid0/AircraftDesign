@@ -50,7 +50,7 @@ from acdesign.mission.battery import Battery  # noqa: E402
 from acdesign.mission.environment import Site  # noqa: E402
 from acdesign.mission.feasibility import FeasibilityReport, feasibility, leg_checks  # noqa: E402
 from acdesign.mission.forecast import Forecast, analogue_forecast, get_forecast  # noqa: E402
-from acdesign.mission.monte_carlo import monte_carlo  # noqa: E402
+from acdesign.mission.monte_carlo import MonteCarloPool, monte_carlo  # noqa: E402
 from acdesign.mission.optimise import optimise  # noqa: E402
 from acdesign.mission.simulator import SimSettings, Simulator  # noqa: E402
 from acdesign.mission.waypoints import Goto, Land, Loiter, Pattern, SetSpeed, Takeoff  # noqa: E402
@@ -179,6 +179,24 @@ def objective(model, battery, env):
     return f
 
 
+def robust_objective(pool: MonteCarloPool, members: list[int], q: float = 10.0):
+    """The q-th percentile, over the given weather members, of the lowest
+    battery margin over the reserve in flight with every part of the model at
+    its high battery-power end (Wh, to maximise), less 50 Wh times the share
+    of members in which a leg is not feasible. Each plan is flown once per
+    member in the pool's workers."""
+    draws = pd.DataFrame(dict(u_polar=1.0, u_propulsion=1.0, u_solar=1.0, member=members))
+
+    def f(p: Plan) -> tuple[float, dict]:
+        rep = pool.run(plan_legs(p), t0=t_launch(p), heading0=np.pi / 2, draws=draws)
+        s = rep.samples
+        score = float(np.percentile(s.min_margin_wh, q)) - 50.0 * float((~s.legs_ok).mean())
+        return score, dict(p10=float(np.percentile(s.min_margin_wh, q)), empty=int((s.reason == "battery empty").sum()),
+                           legs_not_ok=int((~s.legs_ok).sum()))  # fmt: skip
+
+    return f
+
+
 def write_waypoints(p: Plan, path: Path, ground: float = SITE.alt):
     """The plan as a Mission Planner file: the patterns as timed loiters (a Lua
     script would fly them), noted in a text file next to it."""
@@ -248,6 +266,9 @@ def main():
     ap.add_argument("--predicted", action="store_true", help="the predicted MACE0 model even if the hybrid is there")
     ap.add_argument("--no-optimise", action="store_true")
     ap.add_argument("--max-evals", type=int, default=150)
+    ap.add_argument("--objective", choices=["robust", "median"], default="robust",
+                    help="robust: the 10th percentile over every third weather member at the high-power end; median: "
+                         "the high-power end in the median weather")  # fmt: skip
     args = ap.parse_args()
     pd.set_option("display.width", 250)
 
@@ -266,27 +287,36 @@ def main():
 
     report = [f"# February plan at the stand-in site ({tag} MACE0 model)", "",
               f"{model.name}, {battery.name}, reserve {battery.reserve:.0%}. Weather: {fc.describe()}; feasibility "
-              f"in the median of the members (air {median.forecast['temperature_offset']:+.1f} K warmer than the ISA).", ""]  # fmt: skip
+              f"in the median of the members (air {median.forecast['temperature_offset']:+.1f} K warmer than the ISA).",
+              "", "Weather data by Open-Meteo.com (CC BY 4.0).", ""]  # fmt: skip
     results = {}
     plans = {"base": Plan()}
     for label in ("base", "optimised"):
         if label == "optimised":
             if args.no_optimise:
                 break
-            res = optimise(objective(model, battery, median), plans["base"], Plan().bounds(),
-                           steps=dict(launch=1.0, eas_climb=1.0, eas_transit=1.0, eas_pattern=1.0, radius=80.0,
-                                      top=400.0, climb_at=0.25),
-                           min_steps=dict(launch=0.125, eas_climb=0.25, eas_transit=0.25, eas_pattern=0.25,
-                                          radius=10.0, top=50.0, climb_at=1 / 16),
-                           max_evals=args.max_evals)  # fmt: skip
+            members = list(range(0, fc.members, 3))
+            with MonteCarloPool(model, battery, envs, SETTINGS, workers=args.workers) as pool:
+                f = (robust_objective(pool, members) if args.objective == "robust" else
+                     objective(model, battery, median))  # fmt: skip
+                res = optimise(f, plans["base"], Plan().bounds(),
+                               steps=dict(launch=1.0, eas_climb=1.0, eas_transit=1.0, eas_pattern=1.0, radius=80.0,
+                                          top=400.0, climb_at=0.25),
+                               min_steps=dict(launch=0.125, eas_climb=0.25, eas_transit=0.25, eas_pattern=0.25,
+                                              radius=10.0, top=50.0, climb_at=1 / 16),
+                               max_evals=args.max_evals)  # fmt: skip
             plans["optimised"] = res.best
-            print(f"\noptimised in {res.evaluations} runs ({res.seconds:.0f} s): {describe(res.best)}; "
-                  f"lowest margin at the high end {res.score:.1f} Wh (base {res.history.score.iloc[0]:.1f})")  # fmt: skip
-            report += ["## Optimisation", "", f"Pattern search over {', '.join(Plan().bounds())} maximising the lowest "
-                       f"margin over the reserve in flight at the model's high battery-power end, with every leg "
-                       f"feasible at the high and likely ends, in the median weather: {res.evaluations} plans, "
-                       f"{res.seconds:.0f} s. The lowest margin goes from {res.history.score.iloc[0]:.1f} Wh (base) "
-                       f"to {res.score:.1f} Wh.", ""]  # fmt: skip
+            print(f"\noptimised in {res.evaluations} runs ({res.seconds:.0f} s): {describe(res.best)}; score "
+                  f"{res.score:.1f} Wh (base {res.history.score.iloc[0]:.1f}); {res.info}")  # fmt: skip
+            what = (f"the 10th percentile, over {len(members)} of the {fc.members} weather members (every third), of "
+                    f"the lowest margin over the reserve in flight with every part of the model at its high battery-"
+                    f"power end, less 50 Wh times the share of members with a leg not feasible"
+                    if args.objective == "robust" else
+                    "the lowest margin over the reserve in flight at the model's high battery-power end in the median "
+                    "weather, less 20 Wh for each leg not feasible at the high or likely end")  # fmt: skip
+            report += ["## Optimisation", "", f"Pattern search over {', '.join(Plan().bounds())}, maximising {what}: "
+                       f"{res.evaluations} plans, {res.seconds:.0f} s. The score goes from "
+                       f"{res.history.score.iloc[0]:.1f} Wh (base) to {res.score:.1f} Wh.", ""]  # fmt: skip
         p = plans[label]
         wsum = fc.summary(start + pd.Timedelta(hours=p.launch - DAY_START), 3 * 3600)  # the first three hours
         rep = base_feasibility(model, battery, median, p)
