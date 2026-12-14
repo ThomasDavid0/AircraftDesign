@@ -147,7 +147,7 @@ class WindProfile:
         else:
             t = np.zeros_like(h) if time is None else np.broadcast_to(np.asarray(time, float), h.shape)
             pts = np.stack([np.clip(t, self.times[0], self.times[-1]), h], axis=-1)
-        return self._e(pts), self._n(pts)
+        return self._e(pts).reshape(h.shape), self._n(pts).reshape(h.shape)
 
     def wind_model(self, origin_height: float = 0.0):
         """A flightdata.WindModel of this profile, taking heights above the
@@ -259,7 +259,7 @@ class Sun:
         t, h = np.broadcast_arrays(np.asarray(t, float), np.asarray(height, float))
         pts = np.stack([np.clip(t, self.t[0], self.t[-1]), np.clip(h, self.heights[0], self.heights[-1])], axis=-1)
         c = self.cloud_factor(t)
-        return {k: np.clip(f(pts), 0, None) * c for k, f in self._irr.items()}
+        return {k: np.clip(f(pts), 0, None).reshape(t.shape) * c for k, f in self._irr.items()}
 
 
 # --- together ------------------------------------------------------------------------
