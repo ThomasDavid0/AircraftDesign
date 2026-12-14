@@ -8,7 +8,8 @@ mission as uploaded, the mission item and the parameters.
 
 Parsing a 100-200 MB log takes 10-20 s, so the parsed messages are cached as a
 pickle outside the repo: in ACDESIGN_CACHE (default ~/.cache/acdesign/flightlog),
-keyed on the log's path, size, modification time and the types read. Logs are
+keyed on the log's path, size, modification time, the types read and the
+versions of ardupilot_log_reader and pandas. Logs are
 often work data; neither they nor the cache belong in the repository.
 
 Times are in seconds since boot (TimeUS / 1e6): column `t` in the messages, and
@@ -17,6 +18,7 @@ Times are in seconds since boot (TimeUS / 1e6): column `t` in the messages, and
 
 import hashlib
 import os
+from importlib.metadata import PackageNotFoundError, version
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,9 +42,19 @@ def cache_dir() -> Path:
     return Path(os.environ.get("ACDESIGN_CACHE", Path.home() / ".cache" / "acdesign")) / "flightlog"
 
 
+def _versions() -> str:
+    out = []
+    for pkg in ("ardupilot-log-reader", "pandas"):
+        try:
+            out.append(version(pkg))
+        except PackageNotFoundError:  # pragma: no cover
+            out.append("?")
+    return ",".join(out)
+
+
 def _cache_path(path: Path, types: tuple[str, ...]) -> Path:
     st = path.stat()
-    key = f"{CACHE_VERSION}|{path.resolve()}|{st.st_size}|{st.st_mtime_ns}|{','.join(sorted(types))}"
+    key = f"{CACHE_VERSION}|{_versions()}|{path.resolve()}|{st.st_size}|{st.st_mtime_ns}|{','.join(sorted(types))}"
     return cache_dir() / f"{path.stem}_{hashlib.sha1(key.encode()).hexdigest()[:16]}.pkl"
 
 

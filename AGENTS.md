@@ -25,20 +25,40 @@ The repository is public on GitHub (ThomasDavid0/AircraftDesign).
 | `tests/` | pytest suite |
 | `docs/` | Reviews, plans, tasks and the work board |
 | `avl/` | AVL binaries |
+| `packages/` | PyFlightCoach libraries as git submodules (FlightData, ArdupilotLogReader, geometry) |
 
 ## Environment
 
-- Use the conda env `acdesign` (`~/miniforge3/envs/acdesign`). `pyproject.toml`
-  and `uv.lock` also describe the dependencies; change them together.
+- The environment is uv: `pyproject.toml`, `uv.lock` and `.python-version`
+  (3.13). Set it up with `git submodule update --init` and
+  `uv sync --all-extras`; run everything with `uv run`.
 - `.env` sets `AVL_PROGRAM` and `AVL_WORKSPACE`; variables set in the shell win.
   Each example writes its AVL files to its own workspace folder, built from the
   script's folder, so scripts run from any working directory.
 - Run the tests and lint from the repository root:
 
 ```sh
-~/miniforge3/envs/acdesign/bin/python -m pytest -q
-uvx ruff check src tests
+uv run pytest -q
+uv run ruff check src tests
 ```
+
+## PyFlightCoach libraries
+
+`packages/` holds three PyFlightCoach libraries as git submodules: FlightData
+(`flightdata`), ArdupilotLogReader (`ardupilot_log_reader`) and geometry
+(`pfc-geometry`). Under uv they are installed editable from there; a plain pip
+install takes their PyPI releases, at the floors in `pyproject.toml`.
+
+- Change them where a change is general flight-data handling rather than
+  aircraft performance (log and telemetry reading, `Flight`, `State`,
+  `Environment`, geometry).
+- A submodule is a separate repository: work on a branch inside it, run its own
+  tests, commit and push there, then commit the new submodule pointer here.
+  Never leave this repo pointing at a submodule commit that is not pushed.
+- Before `main` here relies on a library change, it has to be merged in that
+  library, released to PyPI, and its floor raised in `pyproject.toml`.
+- The same libraries are also checked out in FCScoreDev; changes reach it
+  through GitHub.
 
 ## Implementation conventions
 

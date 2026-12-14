@@ -45,9 +45,11 @@ is the simulator started from the aircraft's current state.
 
 ### Built on PyFlightCoach
 
-The PyFlightCoach research libraries (on PyPI, sources in FCScoreDev/packages)
-already read ArduPilot logs and represent flight data, so the mission work builds
-on them rather than beside them:
+The PyFlightCoach research libraries already read ArduPilot logs and represent
+flight data, so the mission work builds on them rather than beside them. The
+three it uses (FlightData, ArdupilotLogReader, geometry) are git submodules in
+`packages/`, installed editable under uv, so they can be improved as part of
+this work; pip installs take the PyPI releases (AGENTS.md has the rules):
 
 | Need | PyFlightCoach | Used for |
 | --- | --- | --- |
@@ -296,6 +298,8 @@ Proposed and going ahead unless you say otherwise:
    and `src/acdesign/live/` in this repo, with each aircraft's model and missions
    under `examples/`. General flight-data handling (`.tlog` and live MAVLink into
    a `Flight`) goes into PyFlightCoach (2026-12-14).
+9. **Environment** (2026-12-14): the repo moves from the conda env to uv
+   (Python 3.13, pandas 3), with the PyFlightCoach libraries as submodules.
 
 ## Related items
 

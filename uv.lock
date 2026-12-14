@@ -31,8 +31,8 @@ examples = [
     { name = "marimo" },
 ]
 flight = [
+    { name = "ardupilot-log-reader", extra = ["pymavlink"] },
     { name = "flightdata", extra = ["dataflash"] },
-    { name = "pymavlink" },
 ]
 
 [package.dev-dependencies]
@@ -43,15 +43,15 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "ardupilot-log-reader", extras = ["pymavlink"], marker = "extra == 'flight'", editable = "packages/ArdupilotLogReader" },
     { name = "beautifulsoup4", specifier = ">=4.13.5" },
-    { name = "flightdata", extras = ["dataflash"], marker = "extra == 'flight'", specifier = ">=0.3.10" },
+    { name = "flightdata", extras = ["dataflash"], marker = "extra == 'flight'", editable = "packages/FlightData" },
     { name = "loguru", specifier = ">=0.7" },
     { name = "marimo", marker = "extra == 'examples'", specifier = ">=0.20" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "pandas", specifier = ">=2.3.2" },
-    { name = "pfc-geometry", specifier = ">=0.2.20" },
+    { name = "pfc-geometry", editable = "packages/geometry" },
     { name = "plotly", specifier = ">=6.0" },
-    { name = "pymavlink", marker = "extra == 'flight'", specifier = ">=2.4.49" },
     { name = "python-dotenv", specifier = ">=1.0" },
     { name = "scipy", specifier = ">=1.16.2" },
     { name = "xarray", specifier = ">=2025.1" },
@@ -89,15 +89,28 @@ wheels = [
 [[package]]
 name = "ardupilot-log-reader"
 version = "0.4.1"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "packages/ArdupilotLogReader" }
 dependencies = [
     { name = "numpy" },
     { name = "pandas" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7b/e9/aacd5429b1b2439648d38b5c78b3239f65d0af3f681dd48e131c97cba608/ardupilot_log_reader-0.4.1.tar.gz", hash = "sha256:f42fabafb1d152854247174d7d7b54467583931ca760599ac27d28714d64588f", size = 39946, upload-time = "2026-11-26T13:55:28.402Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/51/3e/141be5f75f20a2b383663aabba0a389e261e3d86da2d85d569136ddeabe2/ardupilot_log_reader-0.4.1-py3-none-any.whl", hash = "sha256:938ddbf4b614b756f74c159b352a54e50c4056240720722246d27d386c94a718", size = 5082, upload-time = "2026-11-26T13:55:27.637Z" },
+
+[package.optional-dependencies]
+pymavlink = [
+    { name = "pymavlink" },
 ]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.1.3" },
+    { name = "pandas", specifier = ">=2.2.3" },
+    { name = "pymavlink", marker = "extra == 'pymavlink'", specifier = ">=2.4.42" },
+]
+provides-extras = ["pymavlink"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.3.3" }]
+lint = [{ name = "ruff", specifier = ">=0.7.3" }]
 
 [[package]]
 name = "beautifulsoup4"
@@ -331,7 +344,7 @@ wheels = [
 [[package]]
 name = "flightdata"
 version = "0.3.10"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "packages/FlightData" }
 dependencies = [
     { name = "numpy" },
     { name = "pandas" },
@@ -340,15 +353,26 @@ dependencies = [
     { name = "scipy" },
     { name = "simplejson" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/16/49/e9a631b78f8af288f86830ba56fb476e108c478c8b949f69edd9e0d19d9f/flightdata-0.3.10.tar.gz", hash = "sha256:6cafbd66a91bf85ac704c2f204f4ad16b89cfe9a7e9a67cc3e43591627474621", size = 91194959, upload-time = "2026-10-08T05:22:48.544Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/9f/983f60848e5e37f5e542fdfff33bb605f2f1f2056b9902e72dcac8a1c689/flightdata-0.3.10-py3-none-any.whl", hash = "sha256:6e6b1b90a34ee4f455a6cfb29e2a823c799ee56cddbe2eed5b1d461e8319bfdd", size = 53958, upload-time = "2026-10-08T05:22:43.892Z" },
-]
 
 [package.optional-dependencies]
 dataflash = [
     { name = "ardupilot-log-reader" },
 ]
+
+[package.metadata]
+requires-dist = [
+    { name = "ardupilot-log-reader", marker = "extra == 'dataflash'" },
+    { name = "numpy", specifier = ">=2.1.3" },
+    { name = "pandas", specifier = ">=3.0.5" },
+    { name = "pfc-geometry", specifier = ">=0.2.23" },
+    { name = "pfcschemas", specifier = ">=0.1.15" },
+    { name = "scipy", specifier = ">=1.15.2" },
+    { name = "simplejson", specifier = ">=3.20.1" },
+]
+provides-extras = ["dataflash"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.3.3" }]
 
 [[package]]
 name = "h11"
@@ -783,16 +807,22 @@ wheels = [
 [[package]]
 name = "pfc-geometry"
 version = "0.2.24"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "packages/geometry" }
 dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "rowan" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6d/8e/bdafec970066fb24ab3d86dd0b7a982d533331b8f4607ceca21b5f9b6df5/pfc_geometry-0.2.24.tar.gz", hash = "sha256:3df03d085346526f9191665a5fcef48c4bd19ed76f80c78beb3bb42e307c9768", size = 47699, upload-time = "2026-10-08T05:13:04.994Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/41/593593f5067665b38d287f2919ac74fbb88eea807c5875292022e8e2790a/pfc_geometry-0.2.24-py3-none-any.whl", hash = "sha256:8af06efd3464a176682cdf75236c6add7510093b3d7adca5e6b27f631c1dce87", size = 31928, upload-time = "2026-10-08T05:13:03.921Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.1.3" },
+    { name = "pandas", specifier = ">=2.2.3" },
+    { name = "rowan", specifier = ">=1.3.2" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.3.3" }]
 
 [[package]]
 name = "pfcschemas"
