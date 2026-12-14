@@ -51,3 +51,28 @@ def test_pattern_radius_from_speed_and_bank():
     assert pat.radius == approx(15**2 / (9.80665 * np.tan(np.radians(30))))
     lo = pat.as_loiter()
     assert lo.alt == 4600 and lo.time == 600 and not lo.unlimited
+
+
+def test_a_script_item_is_read_as_its_pattern(tmp_path):
+    import geometry as g
+
+    from acdesign.mission.simulator import _expand_patterns
+    from acdesign.mission.waypoints import (
+        DO_CHANGE_SPEED, NAV_SCRIPT_TIME, WAYPOINT, Mission, MissionItem, circles_script,
+    )  # fmt: skip
+
+    home = g.GPS(-23.0, -67.8, 4000.0)
+    items = [MissionItem(0, WAYPOINT, 0, (0, 0, 0, 0), -23.0, -67.8, 4000.0),
+             MissionItem(1, DO_CHANGE_SPEED, 3, (0, 18, -1, 0), 0, 0, 0),
+             MissionItem(2, WAYPOINT, 3, (0, 0, 0, 0), -22.99, -67.8, 300.0),
+             MissionItem(3, NAV_SCRIPT_TIME, 3, (1, 0, -200, 15), 400, 600, 0)]  # fmt: skip
+    m = read_waypoints(Mission(home, items, "s").to_waypoints(tmp_path / "s.waypoints"))
+    assert len(m.legs()) == 2  # skipped without a describer
+    legs = m.legs(scripts={1: circles_script})
+    pat = legs[-1]
+    assert isinstance(pat, Pattern) and pat.item == 3
+    assert (pat.x, pat.y) == (approx(legs[1].x), approx(legs[1].y))  # about the waypoint before
+    assert pat.radius == -200 and pat.airspeed == 15 and pat.duration == 600 and pat.height_min == 4400
+    ex = _expand_patterns(legs, 12.0)
+    assert [type(x).__name__ for x in ex] == ["SetSpeed", "Goto", "SetSpeed", "Loiter", "SetSpeed"]
+    assert ex[2].airspeed == 15 and ex[-1].airspeed == 18 and not ex[3].scaled  # back to the speed before

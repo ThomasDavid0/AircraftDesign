@@ -77,6 +77,7 @@ class Aircraft:
     mission: Mission | None = None
     params: dict = field(default_factory=dict)  # override or stand in for the vehicle's
     mass: float | None = None
+    scripts: dict = field(default_factory=dict)  # NAV_SCRIPT_TIME command -> Pattern describer (waypoints.py)
 
     @staticmethod
     def from_json(path: str | Path) -> Aircraft:
@@ -84,7 +85,9 @@ class Aircraft:
         "resistance" (ohm), "chemistry" ("lipo", "li-ion" or "flat"), "voltage"
         (V per cell, for flat), "reserve"}, "propulsion_batteries": [0],
         "solar_batteries": [], "airspeed_scale": 1.0, "waypoints": path,
-        "params": {...}, "mass": kg}. Paths are relative to the file."""
+        "params": {...}, "mass": kg, "scripts": {"1": "circles"}}: NAV_SCRIPT_TIME
+        commands and the describer of each (waypoints.SCRIPTS). Paths are
+        relative to the file."""
         import json
 
         path = Path(path)
@@ -101,7 +104,10 @@ class Aircraft:
         setup = LogSetup(tuple(c.get("propulsion_batteries", [0])), tuple(c.get("solar_batteries", [])),
                          float(c.get("airspeed_scale", 1.0)), float(c.get("temperature_offset", 0.0)))  # fmt: skip
         mission = read_waypoints(rel(c["waypoints"])) if c.get("waypoints") else None
-        return Aircraft(model, battery, setup, mission, c.get("params", {}), c.get("mass"))
+        from acdesign.mission.waypoints import SCRIPTS
+
+        scripts = {int(k): SCRIPTS[v] for k, v in c.get("scripts", {}).items()}
+        return Aircraft(model, battery, setup, mission, c.get("params", {}), c.get("mass"), scripts)
 
 
 def _home(mission: Mission | None, record, flight) -> g.GPS:
@@ -444,7 +450,8 @@ class LiveMonitor:
             settings = SimSettings.from_params(self.params(), dt=self.sim_dt, airspeed_scale=self.ac.setup.airspeed_scale,
                                                max_time=self.horizon)  # fmt: skip
             pred = forward_prediction(self.ac.model, self.ac.battery, env, settings, self.mission(), state, est,
-                                      t_env=est["t"] - self._t_env0, mass=self.ac.mass, measured_ratio=measured)  # fmt: skip
+                                      t_env=est["t"] - self._t_env0, mass=self.ac.mass, measured_ratio=measured,
+                                      scripts=self.ac.scripts)  # fmt: skip
             pred.cloud = cloud
             pred.forecast = fc["describe"] if fc is not None else ""
         self.latest = self.latest | dict(prediction=pred)

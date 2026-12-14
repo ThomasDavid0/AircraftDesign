@@ -98,6 +98,20 @@ class SimSettings:
         return SimSettings(**(out | kwargs))
 
 
+def _expand_patterns(legs: list, cruise: float) -> list:
+    """Each Pattern as its airspeed command and circles, then the airspeed
+    command from before it (a script's speed does not outlast it)."""
+    out, current = [], cruise
+    for leg in legs:
+        if isinstance(leg, SetSpeed):
+            current = leg.airspeed
+        if isinstance(leg, Pattern):
+            out += [*leg.as_legs(), SetSpeed(current, leg.item)]
+        else:
+            out.append(leg)
+    return out
+
+
 @dataclass
 class _Air:
     """The aircraft's state between steps."""
@@ -281,9 +295,10 @@ class Simulator:
         (heading, radians), V (true airspeed), soc, leg (the index of the leg
         being flown), prev_xy (where that leg's line starts) and optionally
         airspeed (the EAS command; otherwise the last SetSpeed before the leg, or
-        the cruise airspeed). max_time counts from the start."""
+        the cruise airspeed). max_time counts from the start. Leg indices are
+        of `legs` as given (Patterns not yet expanded)."""
         s, m, bat = self.s, self.model, self.battery
-        legs = [x for leg in legs for x in (leg.as_legs() if isinstance(leg, Pattern) else [leg])]
+        legs_in, legs = legs, _expand_patterns(legs, s.airspeed)
         if start is None:
             rho0 = float(self.env.at(t0, self.env.site.alt)["rho"])
             a = _Air(float(t0), 0.0, 0.0, self.env.site.alt, heading0, self.tas(s.airspeed, rho0), soc0)
@@ -291,7 +306,7 @@ class Simulator:
         else:
             a = _Air(float(start["t"]), float(start["x"]), float(start["y"]), float(start["h"]), float(start["psi"]),
                      float(start["V"]), float(start["soc"]))  # fmt: skip
-            i_leg = int(start.get("leg", 0))
+            i_leg = len(_expand_patterns(legs_in[: int(start.get("leg", 0))], s.airspeed))  # index before expanding
             prev_xy = tuple(start.get("prev_xy", (a.x, a.y)))
             speeds = [leg.airspeed for leg in legs[:i_leg] if isinstance(leg, SetSpeed)]
             V_cmd = start.get("airspeed") or (speeds[-1] if speeds else s.airspeed)

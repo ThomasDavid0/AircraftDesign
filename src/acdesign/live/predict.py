@@ -32,7 +32,7 @@ from acdesign.mission.battery import Battery
 from acdesign.mission.environment import MissionEnvironment
 from acdesign.mission.feasibility import FeasibilityLimits, leg_checks, point_of_no_return
 from acdesign.mission.simulator import SimSettings, Simulator
-from acdesign.mission.waypoints import Goto, Land, Loiter, Mission, SetSpeed, Takeoff
+from acdesign.mission.waypoints import Goto, Land, Loiter, Mission, Pattern, SetSpeed, Takeoff
 from acdesign.performance.model import ENDS, PerformanceModel
 
 AUTO, RTL = 10, 11
@@ -98,13 +98,14 @@ def loiter_done(leg: Loiter, run: pd.DataFrame, x: np.ndarray, y: np.ndarray, se
     return turns, float(run.t.iloc[-1] - run.t.iloc[i])
 
 
-def plan_legs(mission: Mission | None, settings: SimSettings, state: pd.DataFrame, est: dict, home: g.GPS):
+def plan_legs(mission: Mission | None, settings: SimSettings, state: pd.DataFrame, est: dict, home: g.GPS,
+              scripts: dict | None = None):  # fmt: skip
     """(legs, start leg index, prev_xy, description) of the rest of the flight."""
     rtl_alt = float(home.alt[0]) + settings.rtl_altitude
     home_legs = [Goto(0.0, 0.0, rtl_alt, -1), Land(0.0, 0.0, -1)]
     if mission is None:
         return home_legs, 0, None, "no mission: the return home and landing"
-    legs = mission.legs(settings.loiter_radius, settings.rtl_altitude)
+    legs = mission.legs(settings.loiter_radius, settings.rtl_altitude, scripts=scripts)
     if est["mode_number"] == RTL:
         return home_legs, 0, None, "RTL: the return home and landing"
     item = est["mission_item"]
@@ -122,6 +123,13 @@ def plan_legs(mission: Mission | None, settings: SimSettings, state: pd.DataFram
             legs[i] = replace(leg, turns=max(leg.turns - turns, 0.0))
         else:
             legs[i] = replace(leg, time=max(leg.time - secs, 0.0))
+    elif isinstance(leg, Pattern):
+        turns, secs = loiter_done(leg.as_loiter(), run, x, y, settings)
+        legs = list(legs)
+        if leg.laps is not None:
+            legs[i] = replace(leg, laps=max(leg.laps - turns, 0.0))
+        elif leg.duration is not None:
+            legs[i] = replace(leg, duration=max(leg.duration - float(run.t.iloc[-1] - run.t.iloc[0]), 0.0))
     if isinstance(leg, Takeoff) and est["height"] > 0.9 * (leg.alt - float(home.alt[0])):
         i += 1
     mode = est["mode"]
@@ -176,6 +184,7 @@ def forward_prediction(
     measured_ratio: float | None = None,
     ends=ENDS,
     limits: FeasibilityLimits = FEASIBILITY_LIMITS,
+    scripts: dict | None = None,
 ) -> Prediction:
     """The rest of the flight from `est` (monitor.estimate) at environment time
     t_env (s), at each end; see the module docstring."""
@@ -183,11 +192,11 @@ def forward_prediction(
     home = mission.home if mission is not None else env.site.gps
     flying = est["airborne"]
     if flying:
-        legs, i, prev_xy, plan = plan_legs(mission, settings, state, est, home)
+        legs, i, prev_xy, plan = plan_legs(mission, settings, state, est, home, scripts)
         start = dict(t=t_env, x=est["x"], y=est["y"], h=est["alt"], psi=np.radians(est["heading"]), V=est["tas"],
                      soc=est["soc_count"], leg=i, prev_xy=prev_xy if prev_xy is not None else (est["x"], est["y"]))  # fmt: skip
     else:
-        legs = mission.legs(settings.loiter_radius, settings.rtl_altitude) if mission is not None else []
+        legs = mission.legs(settings.loiter_radius, settings.rtl_altitude, scripts=scripts) if mission is not None else []
         plan, start, i = "on the ground: the whole mission from takeoff", None, 0
     runs_ends = [(e, e, 1.0) for e in ends]
     if measured_ratio is not None and np.isfinite(measured_ratio):

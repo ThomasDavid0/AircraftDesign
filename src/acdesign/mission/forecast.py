@@ -203,8 +203,10 @@ def get_forecast(
             logger.warning(f"forecast download failed ({e}); using the cached one")
             return Forecast.load(cached[0].path, site)
         raise ConnectionError(f"forecast download failed ({e}) and no cached {kind} forecast covers the window") from e
-    raw["acdesign"] = dict(kind=kind, model=model, lat=site.lat, lon=site.lon, alt=site.alt, start=str(start),
-                           end=str(end), levels=list(levels), fetched=str(now), url=URLS[kind], params=params)  # fmt: skip
+    hours = pd.to_datetime(raw["hourly"]["time"])  # whole days, UTC: what is covered
+    raw["acdesign"] = dict(kind=kind, model=model, lat=site.lat, lon=site.lon, alt=site.alt,
+                           start=str(hours[0].tz_localize("UTC")), end=str(hours[-1].tz_localize("UTC")),
+                           levels=list(levels), fetched=str(now), url=URLS[kind], params=params)  # fmt: skip
     path = folder / _cache_name(kind, site, start, end, model, now)
     path.write_text(json.dumps(raw))
     logger.info(f"{kind} forecast saved to {path}")
@@ -366,17 +368,26 @@ class Forecast:
         """The forecast's irradiance over pvlib's clear sky in clear hours (cloud
         cover 5% or less, clear-sky irradiance above 600 W/m^2), the median over
         members and hours: the weather model's own clear sky against pvlib's
-        (0.83-0.89 at the 4000 m stand-in site). 1 if there are fewer than
-        three such hours."""
+        (0.83-0.89 at the 4000 m stand-in site). With fewer than three clear
+        hours, the 95th percentile of the ratio over the hours with the sun up
+        (the brightest hours stand for clear ones; at least ten of them), else
+        1."""
         if "shortwave_radiation" not in self.surface or "cloud_cover" not in self.surface:
             return 1.0
         cs = np.broadcast_to(self.clear_sky(), self.surface["shortwave_radiation"].shape)
+        ghi = self.surface["shortwave_radiation"]
         ok = (cs > 600) & (self.surface["cloud_cover"] <= 0.05)
-        if ok.sum() < 3:
-            logger.warning("the forecast has fewer than three clear hours: its irradiance is taken against pvlib's "
-                           "clear sky as it is")  # fmt: skip
-            return 1.0
-        return float(np.median(self.surface["shortwave_radiation"][ok] / cs[ok]))
+        if ok.sum() >= 3:
+            return float(np.median(ghi[ok] / cs[ok]))
+        up = cs > 600
+        if up.sum() >= 10:
+            r = float(np.percentile(ghi[up] / cs[up], 95))
+            logger.info(f"the forecast has fewer than three clear hours: its brightest hours give its clear sky at "
+                        f"{r:.2f} of pvlib's")  # fmt: skip
+            return r
+        logger.warning("the forecast has too few hours with the sun up to compare its clear sky with pvlib's: the "
+                       "irradiance is taken against pvlib's clear sky as it is")  # fmt: skip
+        return 1.0
 
     def cloud_index(self) -> np.ndarray:
         """The cloud factor (members, times): the forecast's irradiance over

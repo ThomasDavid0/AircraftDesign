@@ -19,6 +19,7 @@ y north from home, heights AMSL):
 | NAV_LAND (21) | `Land` at the point |
 | DO_CHANGE_SPEED (178) | `SetSpeed` (airspeed, param2) |
 | DO_JUMP (177) | the items repeated param2 times (-1: `max_repeats`) |
+| NAV_SCRIPT_TIME (42702) | a `Pattern`, if `scripts` says how its command flies |
 
 Loiter radius is param3 (param2 for LOITER_TO_ALT), negative for
 anticlockwise; zero takes WP_LOITER_RAD. Altitudes in a relative frame are
@@ -27,10 +28,15 @@ commands are skipped with a warning.
 
 A path flown by a Lua script can't be read from the file: describe it as a
 `Pattern` (a duration or a number of laps, the airspeed, the bank angle and the
-height band), flown as circles of the radius the speed and bank give.
+height band), flown as circles of the radius the speed and bank give. A script
+that flies a NAV_SCRIPT_TIME item (param1 the script's command, param2 its
+time, param3-4 and x-y its arguments) is described by a function given to
+`Mission.legs(scripts={command: describe})`, which takes the item, where the
+aircraft is when it starts (x, y), the altitude and home's, and returns the
+Pattern (`circles_script` for examples/sitl/scripts/pattern_circles.lua).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import geometry as g
@@ -41,6 +47,7 @@ G = 9.80665
 
 WAYPOINT, LOITER_UNLIM, LOITER_TURNS, LOITER_TIME, RTL, LAND, TAKEOFF = 16, 17, 18, 19, 20, 21, 22
 LOITER_TO_ALT, DO_JUMP, DO_CHANGE_SPEED, DO_LAND_START = 31, 177, 178, 189
+NAV_SCRIPT_TIME = 42702
 GLOBAL_FRAMES = {0, 5}  # AMSL
 RELATIVE_FRAMES = {3, 6}
 TERRAIN_FRAMES = {10, 11}
@@ -113,8 +120,9 @@ class Pattern:
     `duration` s or `laps` circles at `airspeed` (the EAS command) and `bank`
     (radians) within a height band, about (x, y). Flown at the middle of the
     band as circles of the radius the airspeed and bank give (fixed: a script
-    commands its geometry; set `radius_m` to give it instead), after which the
-    airspeed command stays the pattern's, as a script's would."""
+    commands its geometry; set `radius_m` to give it instead). After it the
+    airspeed command goes back to what it was, as after a script's item
+    (NAV_SCRIPT_TIME)."""
 
     x: float
     y: float
@@ -143,6 +151,23 @@ class Pattern:
 
 
 Leg = Takeoff | Goto | Loiter | Land | SetSpeed | Pattern
+
+
+def circles_script(item: "MissionItem", xy: tuple[float, float], alt: float, home_alt: float | None = None) -> Pattern:
+    """The Pattern of examples/sitl/scripts/pattern_circles.lua's NAV_SCRIPT_TIME
+    item: circles about where the item starts (xy), radius param3 (m, negative
+    anticlockwise), airspeed param4 (m/s EAS), height x (m above home; the
+    file's latitude column) for y seconds (the longitude column; else the
+    timeout, param2). Without home_alt the height is taken as the altitude
+    the aircraft is at."""
+    _, timeout, radius, eas = item.params
+    height, duration = float(item.lat), float(item.lon)
+    h = (home_alt + height) if home_alt is not None else alt
+    return Pattern(xy[0], xy[1], eas, 0.0, h, h, duration=duration if duration > 0 else timeout, radius_m=radius,
+                   name="circles script")  # fmt: skip
+
+
+SCRIPTS = {"circles": circles_script}  # by name, for aircraft files
 
 
 # --- missions ------------------------------------------------------------------------
@@ -196,8 +221,12 @@ class Mission:
             i += 1
         return out
 
-    def legs(self, wp_loiter_rad: float = 60.0, rtl_altitude: float = 100.0, max_repeats: int = 10) -> list[Leg]:
-        """The legs, in flying order. rtl_altitude is above home (RTL_ALTITUDE)."""
+    def legs(self, wp_loiter_rad: float = 60.0, rtl_altitude: float = 100.0, max_repeats: int = 10,
+             scripts: dict | None = None) -> list[Leg]:  # fmt: skip
+        """The legs, in flying order. rtl_altitude is above home (RTL_ALTITUDE).
+        scripts maps a NAV_SCRIPT_TIME command to a function (item, (x, y),
+        altitude AMSL, home altitude) -> Pattern (e.g. circles_script); items
+        without one are skipped."""
         home_alt = float(self.home.alt[0])
         out: list[Leg] = []
         last_alt = home_alt
@@ -231,6 +260,10 @@ class Mission:
                     out.append(SetSpeed(p2, it.seq))
             elif c == DO_LAND_START:
                 pass
+            elif c == NAV_SCRIPT_TIME and int(p1) in (scripts or {}):
+                pat = scripts[int(p1)](it, self._last_xy(out), last_alt, home_alt)
+                out.append(replace(pat, item=it.seq))
+                alt = (pat.height_min + pat.height_max) / 2
             else:
                 logger.warning(f"{self.name} item {it.seq}: command {c} is not simulated, skipped")
                 continue
