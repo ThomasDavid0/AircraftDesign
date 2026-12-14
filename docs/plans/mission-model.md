@@ -1,9 +1,9 @@
 ---
 state: needs-check
 code: branch
-next: "User: check the phase 2 results; later add PYPI_TOKEN to geometry and FlightData and run their publish workflows, then agent raises the floors; agent: phase 3"
+next: "User: check the phase 3 results (try acdesign-live on SITL or a replay); PYPI_TOKEN for geometry and FlightData still pending, then agent merges FlightData mavlink, releases and raises the floors"
 updated: 2026-12-14
-where: "branch mission-model"
+where: "branch mission-model; FlightData branch mavlink"
 ---
 
 # Mission model: performance model, mission simulation and live telemetry
@@ -110,8 +110,8 @@ simulator and the live tool load the same one.
 ### 2. Flight logs
 
 ArduPilot DataFlash `.bin` logs through `ardupilot_log_reader` and
-`flightdata.Flight`; Mission Planner `.tlog` files into a `Flight` too (to add, in
-PyFlightCoach). Then the extraction of steady segments (glides, level powered
+`flightdata.Flight`; Mission Planner `.tlog` files into a `Flight` too (FlightData's
+`Flight.from_tlog`, phase 3). Then the extraction of steady segments (glides, level powered
 flight, climbs) that today happens in local scripts outside the repo. The code is
 public; logs stay local. Tests use SITL logs, which are ours to publish.
 
@@ -389,6 +389,156 @@ Two things found on the way:
   privately"). They were unfrozen the same day (decision 11), and the ISA with
   an offset and the tabulated wind moved into them; `acdesign.mission.environment`
   uses them. The SITL and MACE0 results above do not change.
+
+## Phase 3 results (2026-12-14)
+
+Built on branch `mission-model`, with the MAVLink part in FlightData (branch
+`mavlink`, pushed; the submodule here points at it):
+
+- **MAVLink into a `Flight`** (FlightData, `flightdata.flight.mavlink`):
+  `MavlinkRecord` keeps one vehicle's telemetry as it arrives and gives it as
+  a `Flight` on the ATTITUDE times: position and EKF velocity, local position,
+  GPS, VFR_HUD airspeed, static pressure, ArduPilot's wind, every battery
+  monitor (BATTERY_STATUS ids as instances), raw IMU, RC in and out, flight
+  mode, and any other field as an extra column. Messages without a time are
+  put on the boot time from their arrival; UTC comes from SYSTEM_TIME; the EKF
+  origin from GPS_GLOBAL_ORIGIN or worked back from LOCAL_POSITION_NED. The
+  parameters and the mission are kept when they pass by (a ground station's
+  download on connecting). `Flight.from_tlog` reads Mission Planner tlogs and
+  `MavlinkListener` listens to UDP in a thread, never sending. Tested on a
+  three-minute SITL tlog at Mission Planner's usual rates (attitude and
+  VFR_HUD 4 Hz, the rest 2 Hz), committed there. FlightData's own suite has
+  33 failures and 1 error that are there on its `main` too (state and rotation
+  interpolation, table resampling); the 8 new tests pass.
+- **`flight_state` from any `Flight`** (decision 2): a log's and
+  telemetry's go through the same function. Without static pressure the
+  density is the ISA's at the GPS altitude, without the monitors' energy count
+  the energy is integrated, and throttle, IMU, wind, angle of attack and
+  mission item are optional. The mission item is now a column of the log's
+  `Flight` (from MISE), as MISSION_CURRENT gives it. The SITL mission
+  comparison (`sitl_mission_comparison.csv`) does not change.
+- **Replay through the live path** (`acdesign.live.sources`): a `.tlog`, or a
+  `.bin` turned into the telemetry ArduPilot would have sent at Mission
+  Planner's rates (`bin_telemetry`: attitude, position, VFR_HUD, pressure,
+  wind, battery monitors, mode, mission item, GPS time, parameters and the
+  mission), fed into the same `MavlinkRecord` at a chosen speed, optionally
+  sent on over UDP. The SITL mission's `.bin` through this path against its
+  own `flight_state`: true airspeed within 0.07 m/s rms, energy used within
+  0.01 Wh, wind within 0.03 m/s.
+- **State estimate** (`acdesign.live.monitor`): position and distance from
+  home, height, EAS and true airspeed, ground speed and climb, ArduPilot's
+  wind, load and solar power, energy used (the monitors' count, less the
+  integrated solar), state of charge counted from the starting voltage and
+  from the voltage corrected for the current, mode and mission item; and the
+  airspeed calibration on the flight so far (decision 10) every 30 s, once
+  there are 120 s of straight flight over four of eight heading sectors; the
+  scale warning is dropped when the scale in use is this flight's own.
+- **Forward prediction** (`acdesign.live.predict`): the simulator now starts
+  in the air at a leg (`Simulator.run(start=...)`), at low, likely, high and
+  "measured" (likely times the measured over modelled power of the flight,
+  after five minutes, when it differs by 2% or more). The leg is found from
+  the mission item and the pass over it (DO_JUMP); a line starts where the
+  item began, a loiter has the turns or time flown taken off; RTL or no
+  mission is the return home. It gives the battery at landing and its margin
+  over the reserve, the time to landing, the point of no return, the next two
+  legs' checks, and the best airspeeds at the likely end: endurance, and
+  least energy per kilometre along this leg and towards home in the current
+  wind (within the polar's CL range). The wind is ArduPilot's over the last
+  ten minutes, against height; the sun is cut by the measured over clear-sky
+  solar power of the last five minutes. A prediction stops at a two-hour
+  horizon.
+- **Model against measurement** (decision 1): the model along the flight as
+  flown (`mission.replay`), measured over likely load over the last minute,
+  five minutes and the flight, against the model's band; the alarm is the
+  five-minute ratio outside the band (at least 1 -+ 5%) for 60 s. Solar
+  measured over clear sky is shown, not alarmed (clouds).
+- **Dashboard** (`acdesign-live`, `acdesign.live.app`; the `live` extra adds
+  Dash): tiles for the state, the prediction table, best airspeeds, the model
+  check and the airspeed calibration, and charts of the track with the
+  mission and the predicted path, battery power against the model band, the
+  residual, height and state of charge flown and predicted. All scripts are
+  served by the page itself (no internet); pure Python, so Windows as Linux;
+  only listens. `--replay FILE --speed N` replays a log; `--record` keeps a
+  tlog of what arrived; `--no-dash` prints instead. An aircraft is a small
+  JSON file (model, battery, battery monitors, airspeed scale, waypoints):
+  `examples/sitl/sitl_aircraft.json`.
+- **Speed**: the wind lookup goes to the table directly (51 to 2 us), the sun
+  too, and `PerformanceModel.operate` broadcasts only what it must (109 to 34
+  us with scalars; the same values): a simulator step went from 490 to about
+  260 us. A prediction (four ends) of the rest of the 16-minute SITL mission
+  takes 0.05-0.3 s; of a long solar loiter capped at two hours, about 4 s, in
+  its own thread (estimates stay at 1 s).
+
+**Against SITL through Mission Planner's MAVLink mirror**: ArduPlane SITL
+(`examples/sitl/sitl_live.py fly --via mp`) sent its telemetry to Mission
+Planner 1.3.81 (under mono, on a virtual display) on UDP 14551, Mission
+Planner's mirror (UDP client) sent it on to 127.0.0.1:14555, and
+`acdesign-live --listen udpin:0.0.0.0:14555` ran the dashboard on it.
+The whole SITL mission (16.7 min, 40 800 messages) went through; the
+dashboard showed SITL's wind (5.0 m/s from 270), the airspeed scale (1.000,
+rms 0.22 m/s, once it had turned enough) and measured over modelled power of
+0.94-1.03, with no alarm. Its predictions against what SITL then did (the
+recorded stream, replayed): the energy to get home predicted at 143, 383 and
+622 s was 10.47, 6.65 and 1.78 Wh against 10.18, 6.64 and 1.94 Wh flown
+(0.97-1.09), the time 0.5-0.9 min long; over the next 5 minutes 0.94-1.07,
+over the next 10 minutes 0.96-1.07, except a window ending in SITL's loiter
+at home after RTL (1.47). A prediction took 0.04-0.3 s. The parameters and
+the mission did not come through: Mission Planner downloaded them before the
+mirror was started, so the mission came from the .waypoints file and the
+simulator's settings from its defaults. SITL's own UDP output was recorded
+as a ground station would (the FlightData test tlog, with the parameter and
+mission downloads) and replayed through the tool; the listener itself is
+tested over UDP in FlightData.
+
+**On replayed logs** (`acdesign.live.check.replay_check`: each prediction's
+likely battery energy over the next 5 and 10 minutes against what the log
+then drew):
+
+- SITL mission (`.bin` replayed as telemetry): from 90 to 510 s, the
+  predicted energy to get home was 9.56, 7.29 and 1.88 Wh against 9.67, 7.56
+  and 2.11 Wh flown (-1% to -11%), the time 0.6-0.9 min long; over the next
+  10 minutes 0.99-1.07 of the prediction, except where the window runs into
+  SITL's loiter at home after RTL (the simulator lands) or ends in it (1.22).
+- MACE0 `mace_02_thrust` (the hybrid model, printed only): over the first AUTO
+  pass the next five minutes used 0.94-1.25 of the prediction (10 minutes:
+  1.03-1.26). In the second pass, at the same airspeeds, the log drew about
+  40% less load than in the first (2.9 against 5.1 Wh in the two minutes at
+  12 m/s) and used 0.23-0.85 of the prediction: the flight, not the tool (the
+  model residual fell to 0.93 over that pass).
+- MACE0 `kenya_1` (check log, its long AUTO loiter): the battery is near
+  break-even (solar about equal to the load), so energies, not ratios. The
+  load holds (measured over likely 0.97-1.00 through the loiter). The solar
+  does not, at first: in the loiter's first ten minutes the predictions said
+  -0.5 to +0.7 Wh over the next ten minutes where the battery gained 7-10 Wh,
+  with the five-minute solar ratio (the prediction's cloud factor) at
+  0.80-0.93; after that, with the ratio at 1.06-1.20 (the cap), -8.9 against
+  -8.9 and -8.4 Wh. Each prediction took about 4 s (two hours ahead, four
+  ends). Taking the last five minutes' solar ratio as the cloud for the
+  next two hours is the weak part for a solar aircraft (phase 5, with
+  forecasts).
+
+Found on the way:
+
+- Mission Planner keeps UDP 14550 open for its auto-connect even when
+  connected another way, so on the same laptop the mirror has to go to
+  another port (14555 here). Its mirror forwards only while it has a link
+  (a reconnect is needed after the vehicle reboots), and closing the mirror
+  window stops it. It also answers terrain requests, so SITL flew into the
+  altiplano's hills on the first run; the harness now keeps the ground flat.
+- ArduPilot 4.7 calls the stream rates `MAVn_*` (SERIAL0 is `MAV1`, so the
+  old `SR1_*` is `MAV2_*`), and reads them at boot.
+- A vehicle's first heartbeat on a link can come after a thousand other
+  messages; the record takes the vehicle from its autopilot component too.
+- The prediction's cloud factor first went into the shared environment, so
+  the next residual's "clear-sky" solar model had it, and on Kenya it swung
+  between predictions; the prediction now has its own copy.
+
+Not in phase 3: reading the mission from the vehicle (the tool sends
+nothing: the mission comes from the .waypoints file, or from the telemetry
+when the ground station downloads it while the tool listens), forecasts in
+the prediction (phase 5), a takeoff ground roll and ArduPlane's TECS in the
+simulator, and recalibrating the model itself on the fly (the "measured" end
+scales the power instead).
 
 ## Decisions
 

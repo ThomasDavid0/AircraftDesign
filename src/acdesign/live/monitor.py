@@ -257,7 +257,9 @@ def residual(rep: pd.DataFrame, limits: ResidualLimits = ResidualLimits()) -> di
             "ratio"] > a["high"] else "below the model's low end: less drag or a better propulsion than modelled"
         out["status"] = f"measured power {a['ratio']:.2f} x model for {held:.0f} s, {way}"
     else:
-        out["status"] = "within the model's band" if not outside[-1] else f"outside the band for {held:.0f} s"
+        a_in = a["low"] <= a["ratio"] <= a["high"]
+        out["status"] = ("within the model's band" if a_in else "outside the model's band, within the alarm's "
+                         f"(1 -+ {limits.tolerance:.0%})") if not outside[-1] else f"outside the alarm band for {held:.0f} s"  # fmt: skip
     return out
 
 
