@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: check the phase 2 results; publish pfc-geometry 0.2.25 and flightdata 0.3.11 to PyPI (Actions off, no token), then agent raises the floors; then phase 3"
+next: "User: check the phase 2 results; later add PYPI_TOKEN to geometry and FlightData and run their publish workflows, then agent raises the floors; agent: phase 3"
 updated: 2026-12-14
 where: "branch mission-model"
 ---
@@ -456,9 +456,12 @@ Proposed and going ahead unless you say otherwise:
     the submodules here point at them. Merged to their `main`s (2026-12-14):
     ardupilot-log-reader 0.4.2 (the pickle fix) is on PyPI and its floor
     raised; pfc-geometry 0.2.25 and flightdata 0.3.11 are merged with their
-    versions bumped but not published, because GitHub Actions is disabled on
-    both repositories and they have no PYPI_TOKEN secret. Their floors are
-    raised once they are on PyPI, before this branch merges to `main`.
+    versions bumped but not published yet: Actions is now enabled on both and
+    their publish workflows build, but they have no PYPI_TOKEN secret, so the
+    publish step fails. Once the token is added, run "Publish to PyPI" by hand
+    (workflow_dispatch) in each. The PyPI versions stay behind until then
+    (accepted); the floors are raised once they are published, before this
+    branch merges to `main`.
 
 ## Related items
 
