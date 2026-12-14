@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from acdesign.flightlog import FlightLog, LogSetup, estimate_airspeed_scale, flight_state, steady_windows
+from acdesign.flightlog import FlightLog, LogSetup, airspeed_calibration, flight_state, steady_windows
 from acdesign.performance.fit import binned, compare, glide_points, model_from_flight
 
 HERE = Path(__file__).parent
@@ -28,8 +28,10 @@ def main():
     log = FlightLog.read(path)
     state = flight_state(log, LogSetup())
     straight = ((state.tas > 8) & (state.roll.abs() < np.radians(20))).to_numpy()
-    scale = estimate_airspeed_scale(state, straight)
-    print(f"{path.name}: airspeed scale {scale['scale']:.3f} (rms {scale['rms']:.2f} m/s), density {state.rho.median():.3f}")
+    cal = airspeed_calibration(state, straight, log=path.name)
+    print(f"{path.name}: airspeed scale {cal.scale:.3f} (rms {cal.rms:.2f} m/s), density {state.rho.median():.3f}")
+    if cal.warnings:  # SITL's airspeed is exact: the scale is checked, not applied
+        print("airspeed calibration: " + "; ".join(cal.warnings))
     glides, powered = steady_windows(state, "glide"), steady_windows(state, "powered")
     print(f"{len(glides)} glide and {len(powered)} powered windows")
 
@@ -43,7 +45,8 @@ def main():
     print(f"glide CD, energy balance {pts.cd.mean():.4f}, IMU {np.mean(imu):.4f}; CL {pts.cl.mean():.3f}")
 
     model = model_from_flight(
-        glides, powered, "SITL plane", MASS, S, CHORD, CL_MAX, N_PROPS, DIAMETER, source=f"fitted to {path.name}"
+        glides, powered, "SITL plane", MASS, S, CHORD, CL_MAX, N_PROPS, DIAMETER, source=f"fitted to {path.name}",
+        airspeed_calibration=[cal],
     )
     pol = model.polars["likely"]
     print(f"polar CD0 {pol.cd0:.4f}, k {pol.k:.4f}; CL {pol.cl_range[0]:.2f}-{pol.cl_range[1]:.2f}")

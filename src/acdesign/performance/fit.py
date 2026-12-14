@@ -330,17 +330,38 @@ def model_from_flight(
     source: str = "",
     n_boot: int = 200,
     seed: int = 0,
+    airspeed_calibration: list | None = None,
 ) -> PerformanceModel:
     """A model fitted to steady windows. With `polars` given (e.g. a predicted
     model's), only the propulsion is fitted and the glides may be empty.
     off_power (motor off) is the median propulsion-battery power in the glides
-    unless given."""
+    unless given.
+
+    airspeed_calibration is the `AirspeedCalibration` of each log the windows
+    come from (flightlog.airspeed_calibration). It is checked against the
+    windows (flightlog.check_airspeed_calibration); the warnings are logged and
+    saved in the model's source, with the calibrations. Without it the model
+    says it was fitted without the airspeed scale estimated.
+    """
+    from acdesign.flightlog.calibration import calibration_source, check_airspeed_calibration
+
+    used = pd.concat([w for w in (glides, powered) if len(w)], ignore_index=True) if len(glides) + len(powered) else None
+    if polars is not None and used is not None:
+        used = used[used.kind == "powered"] if "kind" in used else used
+    warnings = check_airspeed_calibration(airspeed_calibration, used)
+    for w in warnings:
+        logger.warning(f"{name}: {w}")
     if off_power is None:
         if len(glides) == 0:
             raise ValueError("no glide windows to measure the motor-off power from: give off_power")
         off_power = float(glides.power_prop.median())
     report = dict(
-        kind="flight", note=source, glide_windows=len(glides), powered_windows=len(powered), off_power=off_power
+        kind="flight",
+        note=source,
+        glide_windows=len(glides),
+        powered_windows=len(powered),
+        off_power=off_power,
+        airspeed_calibration=calibration_source(airspeed_calibration, warnings),
     )
     if polars is None:
         polars, _ = polar_from_glides(glides, mass, S, chord, n_boot, seed)

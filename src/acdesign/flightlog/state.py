@@ -134,6 +134,7 @@ def flight_state(log: FlightLog, setup: LogSetup = LogSetup(), rate: float = 10.
         logger.warning(f"{log.path.name}: no ARSP messages, using CTUN.As for airspeed")
         put("eas", "ctun_airspeed")
     s["eas"] *= setup.airspeed_scale
+    s["airspeed_scale"] = setup.airspeed_scale
     s["tas"] = s.eas * np.sqrt(ISA_RHO0 / s.rho)
 
     put("throttle", "ctun_throttle")  # %

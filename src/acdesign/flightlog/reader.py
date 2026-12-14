@@ -35,7 +35,7 @@ EXTRA_COLUMNS = {
     "AOA": {"aoa_aoa": "AOA", "aoa_ssa": "SSA"},  # degrees
 }
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 
 def cache_dir() -> Path:
@@ -85,7 +85,7 @@ class FlightLog:
         cached = _cache_path(path, types)
         if cache and cached.exists():
             logger.debug(f"{path.name}: reading cache {cached}")
-            return FlightLog(path, pd.read_pickle(cached))
+            return FlightLog(path, Ardupilot(**pd.read_pickle(cached)))
         logger.info(f"{path.name}: parsing {len(types)} message types")
         parser = Ardupilot.parse(str(path), types=list(types))
         for df in parser.dfs.values():
@@ -93,7 +93,9 @@ class FlightLog:
                 df.insert(0, "t", df.TimeUS / 1e6)
         if cache:
             cached.parent.mkdir(parents=True, exist_ok=True)
-            pd.to_pickle(parser, cached)
+            # the parser's fields, not the parser: ardupilot_log_reader 0.4.1's
+            # Ardupilot recurses in __getattr__ when unpickled
+            pd.to_pickle(dict(filename=parser.filename, dfs=parser.dfs, source=parser.source), cached)
         return FlightLog(path, parser)
 
     @property

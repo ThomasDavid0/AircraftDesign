@@ -96,6 +96,8 @@ def steady_windows(state: pd.DataFrame, kind: str, rules: WindowRules = WindowRu
                 power_prop=w.power_prop.mean(),
                 power_solar=w.power_solar.mean(),
             )
+            if "airspeed_scale" in w:
+                row["airspeed_scale"] = float(w.airspeed_scale.mean())
             if "wind_n" in w:
                 row["wind"] = float(np.hypot(w.wind_n.mean(), w.wind_e.mean()))
             rows.append(row)

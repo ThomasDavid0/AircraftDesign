@@ -28,7 +28,7 @@ from mace0 import aircraft, sweeps
 
 from acdesign.atmosphere import Atmosphere
 import acdesign.environment  # noqa: F401  (loads .env, for MACE0_LOGS)
-from acdesign.flightlog import FlightLog, LogSetup, estimate_airspeed_scale, flight_state, steady_windows
+from acdesign.flightlog import FlightLog, LogSetup, airspeed_calibration, flight_state, steady_windows
 from acdesign.performance.fit import binned, compare, model_from_flight, model_from_prediction
 from acdesign.performance.model import ENDS, PerformanceModel
 from acdesign.performance.propeller import INCH
@@ -54,12 +54,15 @@ def predicted_model() -> PerformanceModel:
 
 
 def log_windows(name: str) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """The log's glide and powered windows with its airspeed scale applied, and
+    its calibration (warnings logged when it trips the airspeed checks)."""
     log = FlightLog.read(LOGS / name)
     state = flight_state(log, SETUP)
     straight = ((state.tas > 8) & (state.roll.abs() < np.radians(20))).to_numpy()
-    scale = estimate_airspeed_scale(state, straight)
-    state = flight_state(log, LogSetup(SETUP.propulsion_batteries, SETUP.solar_batteries, scale["scale"]))
-    info = dict(log=name, airspeed_scale=scale["scale"], wind_triangle_rms=scale["rms"], max_power=state.power_prop.max())
+    cal = airspeed_calibration(state, straight, log=name)
+    state = flight_state(log, LogSetup(SETUP.propulsion_batteries, SETUP.solar_batteries, cal.scale))
+    info = dict(log=name, airspeed_scale=cal.scale, wind_triangle_rms=cal.rms, max_power=state.power_prop.max(),
+                warnings=len(cal.warnings), calibration=cal)  # fmt: skip
     return steady_windows(state, "glide").assign(log=name), steady_windows(state, "powered").assign(log=name), info
 
 
@@ -84,7 +87,9 @@ def main():
         return
 
     wins = {n: log_windows(n) for n in FIT_LOGS + CHECK_LOGS}
-    print("\n" + pd.DataFrame([w[2] for w in wins.values()]).round(3).to_string(index=False))
+    info = pd.DataFrame([w[2] for w in wins.values()]).drop(columns="calibration")
+    print("\n" + info.round(3).to_string(index=False))
+    calibrations = [wins[n][2]["calibration"] for n in FIT_LOGS]
     glides = pd.concat([wins[n][0] for n in FIT_LOGS], ignore_index=True)
     powered = pd.concat([wins[n][1] for n in FIT_LOGS], ignore_index=True)
     max_power = max(wins[n][2]["max_power"] for n in FIT_LOGS)
@@ -97,6 +102,7 @@ def main():
         n_props=N_PROPS,
         diameter=DIAMETER,
         max_power=max_power,
+        airspeed_calibration=calibrations,
     )
     flight = model_from_flight(
         glides, powered, **common, source=f"fitted to {', '.join(FIT_LOGS)}; CLmax from the prediction"
@@ -112,6 +118,9 @@ def main():
     flight.save(OUT / "mace0_flight.json")
     hybrid.save(OUT / "mace0_hybrid.json")
     print(f"\n{describe(flight)}\n{describe(hybrid)}")
+    print("\nAirspeed calibration warnings (also saved in the flight and hybrid models' source)")
+    for w in flight.source["airspeed_calibration"]["warnings"] + wins[CHECK_LOGS[0]][2]["calibration"].warnings:
+        print(f"  {w}")
 
     check_g = pd.concat([wins[n][0] for n in CHECK_LOGS], ignore_index=True)
     check_p = pd.concat([wins[n][1] for n in CHECK_LOGS], ignore_index=True)
