@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: check the phase 2 results and decide where FlightData/geometry changes go now those repos are frozen (decision 11); then agent: phase 3"
+next: "User: check the phase 2 results and lift the frozen rulesets on geometry and FlightData (decision 11); then agent: move ISA and wind there, phase 3"
 updated: 2026-12-14
 where: "branch mission-model"
 ---
@@ -388,7 +388,8 @@ Two things found on the way:
   (rulesets block all branch creation and updates; "development continues
   privately"). The ISA with an offset written for geometry's `Air` could not be
   pushed, so it and the tabulated wind are in `acdesign.mission.environment`,
-  returning geometry and flightdata types. See decision 11.
+  returning geometry and flightdata types until the repositories are unfrozen
+  (decision 11).
 
 ## Decisions
 
@@ -443,13 +444,15 @@ Proposed and going ahead unless you say otherwise:
     model says it. The live tool (phase 3) will run the same check on the
     flight in progress.
 
-Open:
-
-11. **PyFlightCoach changes** (2026-12-14): geometry and FlightData are frozen
-    on GitHub, so changes to them can't be pushed from here. Phase 3 planned
-    `.tlog` and live MAVLink reading into a `Flight` in FlightData. Where should
-    that go: the private repositories (and how this repo gets them), a fork, or
-    acdesign (`acdesign.flightlog`) for now? ArdupilotLogReader is not frozen.
+11. **PyFlightCoach changes** (answered 2026-12-14): the public Python
+    libraries stay current. The aerobatics work has moved to private Rust
+    versions, but development of the Python geometry, FlightData and
+    ArdupilotLogReader continues in public, so general flight-data changes
+    (ISA with an offset, a tabulated wind model, `.tlog` and live MAVLink into
+    a `Flight`) go there as planned. geometry and FlightData carry "frozen"
+    rulesets and descriptions on GitHub that have to be lifted first. Once
+    they are, the ISA and the wind table move from `acdesign.mission.environment`
+    into geometry and FlightData.
 
 ## Related items
 
