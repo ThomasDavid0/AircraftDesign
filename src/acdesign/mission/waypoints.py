@@ -248,6 +248,17 @@ class Mission:
         return path
 
 
+def mission_from_log(log) -> Mission:
+    """The mission uploaded in a FlightLog (its CMD messages, last upload kept)."""
+    cmd = log.mission
+    if len(cmd) == 0:
+        raise ValueError(f"{log.path.name}: no mission in the log")
+    items = [MissionItem(int(r.CNum), int(r.CId), int(r.Frame), (r.Prm1, r.Prm2, r.Prm3, r.Prm4), float(r.Lat),
+                         float(r.Lng), float(r.Alt)) for r in cmd.itertuples()]  # fmt: skip
+    home = items[0]
+    return Mission(g.GPS(home.lat, home.lon, home.alt), items, log.path.stem)
+
+
 def read_waypoints(path: Path | str) -> Mission:
     """A Mission Planner .waypoints (QGC WPL 110) file."""
     path = Path(path)

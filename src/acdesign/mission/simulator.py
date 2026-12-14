@@ -10,6 +10,10 @@ The aircraft is a point with a position (x east, y north from home, m), a height
   correction); the heading is the course plus the crab angle the wind needs.
   The turn rate is limited by the bank limit, and the bank is the coordinated
   bank for the turn rate;
+- commanded airspeeds are equivalent airspeeds, as ArduPilot's are (its
+  airspeed sensor reads EAS): the true airspeed flown is the command times
+  sqrt(rho0 / rho), and times `airspeed_scale` for a sensor that reads low
+  (true / logged, as flightlog.airspeed_calibration estimates it);
 - the height is held by a climb rate proportional to the height error within
   the climb and sink limits; a climb is cut back to what the propulsion can do
   (the model's propulsion_ok); the airspeed follows the commanded one at a
@@ -37,6 +41,7 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
+from acdesign.atmosphere import ISA_RHO0
 from acdesign.performance.model import PerformanceModel
 
 from .battery import Battery
@@ -55,7 +60,8 @@ class SimSettings:
     """How the autopilot flies, as its parameters say (see from_params)."""
 
     dt: float = 1.0  # s
-    airspeed: float = 15.0  # m/s, AIRSPEED_CRUISE
+    airspeed: float = 15.0  # m/s EAS, AIRSPEED_CRUISE
+    airspeed_scale: float = 1.0  # true / indicated, for a miscalibrated sensor
     max_bank: float = np.radians(45)  # ROLL_LIMIT_DEG
     climb_max: float = 5.0  # m/s, TECS_CLMB_MAX
     sink_min: float = 2.0  # m/s, TECS_SINK_MIN (descending at idle)
@@ -159,6 +165,10 @@ class Simulator:
 
     # --- helpers ---
 
+    def tas(self, eas: float, rho: float) -> float:
+        """The true airspeed flown for a commanded (equivalent) airspeed."""
+        return eas * self.s.airspeed_scale * np.sqrt(ISA_RHO0 / rho)
+
     def _course_for_heading(self, chi_d: float, V: float, we: float, wn: float) -> float:
         """The heading that makes good the course chi_d in the wind (crab)."""
         cross = -we * np.cos(chi_d) + wn * np.sin(chi_d)  # wind component to the left of the course
@@ -170,12 +180,12 @@ class Simulator:
 
     def return_energy(self, t: float, x: float, y: float, h: float, end="likely") -> float:
         """Battery energy (Wh) to fly home from (x, y, h) at time t at the cruise
-        airspeed and that height, against the wind, then land (descending, motor
-        nearly off). No solar power is counted. inf if the aircraft can't make
+        airspeed and that height, against the wind, then descend at land_sink.
+        No solar power is counted. inf if the aircraft can't make
         headway."""
         dist = np.hypot(x, y)
         e = self.env.at(t, h)
-        V = self.s.airspeed
+        V = self.tas(self.s.airspeed, float(e["rho"]))
         if dist < 1:
             ground = V
         else:
@@ -186,8 +196,9 @@ class Simulator:
         if ground <= 0.5:
             return np.inf
         cruise = self.level_power(V, h, t, end) * dist / ground / 3600
-        descent = max(h - self.env.site.alt, 0.0) / self.s.land_sink
-        return float(cruise + self.model.propulsion[end].off_power * descent / 3600)
+        descent_time = max(h - self.env.site.alt, 0.0) / self.s.land_sink
+        sink = self.model.operate(V, e["rho"], e["T"], self.mass, climb=-self.s.land_sink, end=end)["power"]
+        return float(cruise + float(sink) * descent_time / 3600)
 
     # --- guidance ---
 
@@ -251,7 +262,8 @@ class Simulator:
     def run(self, legs: list[Leg], end: str = "likely", soc0: float = 1.0, heading0: float = 0.0) -> SimResult:
         s, m, bat = self.s, self.model, self.battery
         legs = [leg.as_loiter() if isinstance(leg, Pattern) else leg for leg in legs]
-        a = _Air(0.0, 0.0, 0.0, self.env.site.alt, heading0, s.airspeed, soc0)
+        rho0 = float(self.env.at(0.0, self.env.site.alt)["rho"])
+        a = _Air(0.0, 0.0, 0.0, self.env.site.alt, heading0, self.tas(s.airspeed, rho0), soc0)
         V_cmd = s.airspeed
         rows = []
         prev_xy = (0.0, 0.0)
@@ -295,7 +307,7 @@ class Simulator:
             roll = float(np.arctan(a.V * rate / G))
 
             # airspeed
-            dV = np.clip(V_cmd - a.V, -s.accel_max * s.dt, s.accel_max * s.dt)
+            dV = np.clip(self.tas(V_cmd, float(env["rho"])) - a.V, -s.accel_max * s.dt, s.accel_max * s.dt)
             dVdt = dV / s.dt
 
             # vertical

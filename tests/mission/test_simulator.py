@@ -52,7 +52,8 @@ def test_a_mission_is_flown_and_landed():
     lo = d[(d.leg_kind == "Loiter") & (d.t > d[d.leg_kind == "Loiter"].t.min() + 60)]
     rad = np.hypot(lo.x - 2000, lo.y)
     assert rad.median() == approx(100, rel=0.1)
-    assert d.airspeed[d.leg_kind == "Loiter"].to_numpy() == approx(16)
+    lo_all = d[d.leg_kind == "Loiter"]
+    assert lo_all.airspeed.to_numpy() == approx(16 * np.sqrt(1.225 / lo_all.rho.to_numpy()))  # EAS commanded
     # energy: load and solar add up to the battery's
     last = d.iloc[-1]
     assert last.energy_battery == approx(last.energy_load - last.energy_solar, rel=0.02)
@@ -73,8 +74,10 @@ def test_wind_crab_and_ground_speed():
     x0, y0 = r.data[r.data.leg_kind == "Goto"].iloc[0][["x", "y"]]
     on_line = x0 * (2000 - leg.y) / (2000 - y0)
     assert (leg.x - on_line).abs().max() < 2 and abs(leg.x.iloc[-1]) < 3
-    assert np.degrees(np.median(leg.yaw)) == approx(360 - np.degrees(np.arcsin(8 / 16)), abs=3)
-    assert leg.ground_speed.median() == approx(np.sqrt(16**2 - 8**2), abs=0.3)
+    V = leg.airspeed.median()
+    assert V == approx(16 * np.sqrt(1.225 / leg.rho.median()))
+    assert np.degrees(np.median(leg.yaw)) == approx(360 - np.degrees(np.arcsin(8 / V)), abs=3)
+    assert leg.ground_speed.median() == approx(np.sqrt(V**2 - 8**2), abs=0.3)
 
 
 def test_climb_is_limited_by_power():
