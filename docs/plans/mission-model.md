@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: check the phase 3 and 5 results (the February plan, the forecast in acdesign-live, the SITL scripted path); PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
+next: "User: check the phase 3 results (acdesign-live on SITL and replayed logs); PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
 updated: 2026-12-14
 where: "branch mission-model; FlightData branch mavlink"
 ---
@@ -799,6 +799,17 @@ Proposed and going ahead unless you say otherwise:
     (workflow_dispatch) in each. The PyPI versions stay behind until then
     (accepted); the floors are raised once they are published, before this
     branch merges to `main`.
+
+12. **Phase 5 accepted** (2026-12-14): the results and the choices behind
+    them, as walked through with the user. Among them: the analogue days for
+    February until a forecast reaches it; the cloud factor divided by the
+    weather model's own clear-sky ratio; the forecast optional in the live
+    tool (the default stays the held measurement, which did better on Kenya);
+    the parts drawn independently in the Monte Carlo; "the reserve at the low
+    end" read as the model's high battery-power end; the optimiser's score the
+    10th percentile over the weather of the lowest margin in flight; and the
+    February mission, battery and bounds as placeholders until MACE2 and the
+    exact site.
 
 ## Related items
 
