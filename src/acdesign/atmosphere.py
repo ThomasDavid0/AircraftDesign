@@ -24,8 +24,11 @@ class Atmosphere:
         try:
             row=Atmosphere.atm.loc[h]
         except KeyError:
-            temp = pd.concat([Atmosphere.atm, pd.DataFrame(index=[h], columns=Atmosphere.atm.columns)])
-            row = temp.interpolate(method="values", axis=0).loc[h]       
+            atm = Atmosphere.atm
+            h_tab = atm.index.to_numpy(float)
+            if not h_tab.min() <= h <= h_tab.max():
+                raise ValueError(f"altitude {h} m is outside the atmosphere table ({h_tab.min():.0f}-{h_tab.max():.0f} m)") from None
+            row = pd.Series({c: np.interp(h, h_tab, atm[c].to_numpy(float)) for c in atm.columns})
         return Atmosphere(row["T"], row.p * 1e5, row.v, row.k, row.c)
 
 

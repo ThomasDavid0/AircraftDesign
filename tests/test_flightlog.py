@@ -65,3 +65,44 @@ def test_airspeed_scale_from_the_wind_triangle():
     assert r["scale"] == approx(1.08, abs=0.005)
     assert r["wind_n"][0] == approx(wind_n, abs=0.1)
     assert ISA_RHO0 == 1.225
+
+
+def test_flight_state_from_flightdata_columns():
+    """flight_state reads a flightdata.Flight's columns: instance suffixes for BAT,
+    ISA density from the static pressure, true airspeed and the yaw wrap."""
+    from types import SimpleNamespace
+    from pathlib import Path
+
+    from acdesign.flightlog import LogSetup, flight_state
+
+    t = np.arange(0, 10, 0.04)  # ATT at 25 Hz
+    atm = Atmosphere.alt(4000)
+    n = len(t)
+    data = pd.DataFrame(
+        dict(
+            time_flight=t, pos_latitude=-23.0, pos_longitude=-67.0, pos_altitude=4000.0,
+            velocity_N=10.0, velocity_E=0.0, velocity_D=1.0, wind_N=2.0, wind_E=0.0,
+            attitude_roll=0.1, attitude_pitch=0.05, attitude_yaw=np.where(t < 5, 2 * np.pi - 0.01, 0.01),
+            air_pressure=atm.p, air_speed=12.0, ctun_throttle=40.0,
+            battery_voltage=22.0, battery_current=5.0, battery_totalenergy=1.5,
+            battery_voltage_1=22.0, battery_current_1=3.0, battery_totalenergy_1=1.0,
+            battery_voltage_2=20.0, battery_current_2=-2.0,
+            acceleration_x=0.5, acceleration_y=0.0, acceleration_z=-9.8, flightmode_b=10,
+        ),
+        index=range(n),
+    )  # fmt: skip
+    data.loc[3::7, "air_speed"] = np.nan  # merged slower signals leave gaps
+    log = type("Log", (), {"path": Path("fake.bin"), "__contains__": lambda self, k: False})()
+    s = flight_state(log, LogSetup(propulsion_batteries=(0, 1), solar_batteries=(2,), airspeed_scale=1.05),
+                     flight=SimpleNamespace(data=data))  # fmt: skip
+
+    assert len(s) == 100 and s.t.diff().iloc[1:].to_numpy() == approx(0.1)
+    assert s.rho.to_numpy() == approx(atm.rho, rel=2e-3)
+    assert s.tas.to_numpy() == approx(12 * 1.05 * np.sqrt(ISA_RHO0 / s.rho))
+    assert s.vz.to_numpy() == approx(-1.0)
+    assert s.power_prop.to_numpy() == approx(22 * 5 + 22 * 3)
+    assert s.power_solar.to_numpy() == approx(-40)
+    assert s.current.to_numpy() == approx(8) and s.energy_used.to_numpy() == approx(2.5)
+    assert s.throttle.to_numpy() == approx(40) and (s["mode"] == 10).all()
+    assert ((s.yaw < 0.02) | (s.yaw > 2 * np.pi - 0.02)).all()  # no swing through pi at the wrap
+    assert "aoa" not in s

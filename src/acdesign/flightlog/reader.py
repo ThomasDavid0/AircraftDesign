@@ -1,13 +1,18 @@
-"""Reading ArduPilot DataFlash (.bin) logs into one DataFrame per message type.
+"""Reading ArduPilot DataFlash (.bin) logs, through PyFlightCoach.
 
-pymavlink (the `flight` extra) parses the log. Reading every message of a 100 MB
-log takes about 30 s, so only the message types asked for are read, and the
-result is cached as a pickle next to nothing in the repo: in ACDESIGN_CACHE
-(default ~/.cache/acdesign/flightlog), keyed on the log's path, size, modification
-time and the types read. Logs are often work data; neither they nor the cache
-belong in the repository.
+`ardupilot_log_reader` (the `flight` extra) parses the log into one DataFrame per
+message type, and `flightdata.Flight` puts the signals on one time base. This
+module adds a cache and the few things the mission work needs that `Flight`
+does not carry: the throttle and angle of attack (added to the `Flight`), the
+mission as uploaded, the mission item and the parameters.
 
-Times are in seconds since boot (TimeUS / 1e6), as column `t`.
+Parsing a 100-200 MB log takes 10-20 s, so the parsed messages are cached as a
+pickle outside the repo: in ACDESIGN_CACHE (default ~/.cache/acdesign/flightlog),
+keyed on the log's path, size, modification time and the types read. Logs are
+often work data; neither they nor the cache belong in the repository.
+
+Times are in seconds since boot (TimeUS / 1e6): column `t` in the messages, and
+`time_flight` in the `Flight`.
 """
 
 import hashlib
@@ -18,15 +23,17 @@ from pathlib import Path
 import pandas as pd
 from loguru import logger
 
-# The message types the flight state needs (see state.py), plus the mission and
-# parameters. Multi-instance types keep their instance column (BAT Inst, ARSP I,
-# BARO I, GPS I, XKF* C, IMU I).
-DEFAULT_TYPES = (
-    "ARSP", "ATT", "BARO", "BAT", "CMD", "CTUN", "GPS", "IMU", "MISE", "MODE",
-    "ORGN", "PARM", "POS", "RCOU", "XKF1", "XKF2", "AOA",
-)  # fmt: skip
+# What `Flight.from_log` reads, plus the throttle (CTUN), the angle of attack
+# vane (AOA), the mission (CMD, MISE) and the parameters.
+EXTRA_TYPES = ("CTUN", "AOA", "CMD", "MISE", "PARM")
+# Logged signals added to the `Flight`, as {message: {flight column: log field}}.
+# Column names are group_name, as flightdata's Fields expects.
+EXTRA_COLUMNS = {
+    "CTUN": {"ctun_throttle": "ThO", "ctun_airspeed": "As"},  # %, m/s
+    "AOA": {"aoa_aoa": "AOA", "aoa_ssa": "SSA"},  # degrees
+}
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 
 def cache_dir() -> Path:
@@ -39,52 +46,60 @@ def _cache_path(path: Path, types: tuple[str, ...]) -> Path:
     return cache_dir() / f"{path.stem}_{hashlib.sha1(key.encode()).hexdigest()[:16]}.pkl"
 
 
-def _read_bin(path: Path, types: tuple[str, ...]) -> dict[str, pd.DataFrame]:
+def _imports():
     try:
-        from pymavlink import DFReader
+        from ardupilot_log_reader.reader import Ardupilot
+        from flightdata import Flight
     except ImportError as e:  # pragma: no cover
-        raise ImportError("reading ArduPilot logs needs pymavlink: install acdesign[flight]") from e
-    log = DFReader.DFReader_binary(str(path), zero_time_base=False)
-    rows: dict[str, list[dict]] = {t: [] for t in types}
-    wanted = set(types)
-    while (m := log.recv_match(type=wanted)) is not None:
-        d = m.to_dict()
-        d.pop("mavpackettype", None)
-        rows[m.get_type()].append(d)
-    out = {}
-    for t, r in rows.items():
-        if not r:
-            continue
-        df = pd.DataFrame(r)
-        if "TimeUS" in df:
-            df.insert(0, "t", df.TimeUS / 1e6)
-        out[t] = df
-    return out
+        raise ImportError("reading ArduPilot logs needs flightdata: install acdesign[flight]") from e
+    return Ardupilot, Flight
 
 
 @dataclass
 class FlightLog:
-    """The messages of one ArduPilot log, one DataFrame per type."""
+    """The messages of one ArduPilot log, as parsed by ardupilot_log_reader."""
 
     path: Path
-    messages: dict[str, pd.DataFrame] = field(repr=False)
+    parser: object = field(repr=False)  # ardupilot_log_reader.Ardupilot
+    _flight: object = field(default=None, repr=False, compare=False)
 
     @staticmethod
-    def read(path: Path | str, types: tuple[str, ...] = DEFAULT_TYPES, cache: bool = True) -> "FlightLog":
+    def read(path: Path | str, extra_types: tuple[str, ...] = EXTRA_TYPES, cache: bool = True) -> "FlightLog":
+        Ardupilot, Flight = _imports()
         path = Path(path)
         if path.suffix.lower() != ".bin":
             raise ValueError(f"{path}: only DataFlash .bin logs are read so far")
-        types = tuple(types)
+        types = tuple(sorted(set(Flight.ardupilot_types) | set(extra_types)))
         cached = _cache_path(path, types)
         if cache and cached.exists():
             logger.debug(f"{path.name}: reading cache {cached}")
             return FlightLog(path, pd.read_pickle(cached))
-        logger.info(f"{path.name}: reading {len(types)} message types")
-        messages = _read_bin(path, types)
+        logger.info(f"{path.name}: parsing {len(types)} message types")
+        parser = Ardupilot.parse(str(path), types=list(types))
+        for df in parser.dfs.values():
+            if "TimeUS" in df:
+                df.insert(0, "t", df.TimeUS / 1e6)
         if cache:
             cached.parent.mkdir(parents=True, exist_ok=True)
-            pd.to_pickle(messages, cached)
-        return FlightLog(path, messages)
+            pd.to_pickle(parser, cached)
+        return FlightLog(path, parser)
+
+    @property
+    def messages(self) -> dict[str, pd.DataFrame]:
+        return self.parser.dfs
+
+    def flight(self, **columns: dict[str, str]):
+        """The log as a `flightdata.Flight`, with EXTRA_COLUMNS and any `columns`
+        ({message: {flight column: log field}}) added. Kept for the next call
+        when no `columns` are given."""
+        if not columns and self._flight is not None:
+            return self._flight
+        _, Flight = _imports()
+        extra = {k: v for k, v in (EXTRA_COLUMNS | columns).items() if k in self}
+        fl = Flight.from_log(self.parser, **extra)
+        if not columns:
+            self._flight = fl
+        return fl
 
     def __contains__(self, name: str) -> bool:
         return name in self.messages

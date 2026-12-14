@@ -59,7 +59,7 @@ def steady_windows(state: pd.DataFrame, kind: str, rules: WindowRules = WindowRu
         ok &= s.throttle <= rules.glide_throttle
     else:
         ok &= (s.throttle >= rules.min_throttle) & (s.power_prop >= rules.min_power)
-    ok = ok.to_numpy()
+    ok = ok.to_numpy().copy()  # pandas 3 hands out a read-only view
     # a gap in time also breaks a run
     ok[1:] &= np.diff(s.t) < 1.5 * dt
 

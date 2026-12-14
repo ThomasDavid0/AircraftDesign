@@ -1,8 +1,8 @@
 ---
 state: needs-check
 code: branch
-next: "User: look at phase 1 (results in the plan, branch mission-model); then agent: phase 2, the mission simulator"
-updated: 2026-12-11
+next: "User: look at phase 1, now on PyFlightCoach (results in the plan, branch mission-model); then agent: phase 2, the mission simulator"
+updated: 2026-12-14
 where: "branch mission-model"
 ---
 
@@ -43,6 +43,31 @@ One fast performance model is shared by the simulator and the live tool. The
 simulator and the live tool share the mission and environment code: the live tool
 is the simulator started from the aircraft's current state.
 
+### Built on PyFlightCoach
+
+The PyFlightCoach research libraries (on PyPI, sources in FCScoreDev/packages)
+already read ArduPilot logs and represent flight data, so the mission work builds
+on them rather than beside them:
+
+| Need | PyFlightCoach | Used for |
+| --- | --- | --- |
+| Parse `.bin` logs | `ardupilot_log_reader.Ardupilot` | `acdesign.flightlog.FlightLog` (adds a cache) |
+| Signals on one time base, EKF choice, velocity filtering, IMU bias | `flightdata.Flight` | `flight_state` (adds air data: ISA density from static pressure, true airspeed) |
+| Position, attitude and their rates in body, wind or track axes; lines and arcs | `flightdata.State`, `pfc-geometry` | the simulator's trajectory, the SITL and replay comparisons |
+| Atmosphere and wind along a flight; wind against height | `flightdata.Environment`, `WindModelBuilder`; `geometry.Air` | the simulator's environment (with a forecast source added) |
+| Airspeed vector, alpha, beta, q; body force coefficients | `flightdata.Flow`, `Coefficients` | the IMU drag check, and alpha from the IMU where there is no vane |
+
+acdesign keeps what is specific to performance and missions: the steady windows
+and energy method, the polar and propulsion fits with their ranges,
+`PerformanceModel`, the battery, solar power, mission files, feasibility and the
+live tool. Where a need is general flight-data handling and PyFlightCoach lacks
+it (reading `.tlog` files and a live MAVLink stream into a `Flight`), it goes into
+PyFlightCoach, not acdesign.
+
+Two things to know: `flightdata` 0.3.10 needs pandas 3 (acdesign runs on pandas
+2.3 and 3), and `Environment.from_flight` takes density from the logged board
+temperature, so `flight_state` does not use it for density.
+
 ```
  prediction (AVL, drag, prop/motor) ─┐
                                      ├─> PerformanceModel ──> MissionSimulator ──> feasibility, optimisation
@@ -82,10 +107,11 @@ simulator and the live tool load the same one.
 
 ### 2. Flight logs
 
-A reader for ArduPilot DataFlash `.bin` logs and Mission Planner `.tlog` files
-(pymavlink), and the extraction of steady segments (glides, level powered flight,
-climbs) that today happens in local scripts outside the repo. The code is public;
-logs stay local. Tests use SITL logs, which are ours to publish.
+ArduPilot DataFlash `.bin` logs through `ardupilot_log_reader` and
+`flightdata.Flight`; Mission Planner `.tlog` files into a `Flight` too (to add, in
+PyFlightCoach). Then the extraction of steady segments (glides, level powered
+flight, climbs) that today happens in local scripts outside the repo. The code is
+public; logs stay local. Tests use SITL logs, which are ours to publish.
 
 ### 3. Mission simulator
 
@@ -101,7 +127,9 @@ logs stay local. Tests use SITL logs, which are ours to publish.
   paths can't be read from the file: they are described as a pattern (duration or
   laps, speed, bank angle, height band), or flown in SITL (below).
 - **Simulation**: a point-mass kinematic simulation in time steps (position,
-  height, heading, airspeed, battery state). Turns come from the path radius and
+  height, heading, airspeed, battery state), output as a `flightdata.State` with
+  its `Environment`, so a simulated flight, a SITL flight and a logged flight are
+  compared in one form. Turns come from the path radius and
   airspeed, the climb from the commanded rate and the power available, ground
   speed from the wind. Solar power depends on heading and bank against the sun, so
   it varies around a loiter.
@@ -115,7 +143,9 @@ logs stay local. Tests use SITL logs, which are ours to publish.
 ### 4. Live tool
 
 - **Input**: MAVLink over UDP from Mission Planner's MAVLink mirror, from SITL, or
-  replayed from a `.tlog` or `.bin` (replay is how we build and test it).
+  replayed from a `.tlog` or `.bin` (replay is how we build and test it), into a
+  growing `flightdata.Flight` so the live state goes through the same
+  `flight_state` as a log.
 - **Read only**: it listens and advises; it never sends commands to the aircraft.
 - **State estimate**: position, height, airspeed, wind (ArduPilot's estimate),
   battery used (integrated current, voltage), solar power in, mission progress
@@ -154,10 +184,13 @@ a flown flight exercises the model, the simulator and the live tool together.
 
 Built on branch `mission-model`:
 
-- `acdesign.flightlog`: `FlightLog` reads ArduPilot `.bin` logs with pymavlink
-  (the new `flight` extra), only the message types needed, cached outside the
-  repo (ACDESIGN_CACHE, default ~/.cache/acdesign). A 100 MB log takes 9-15 s
-  the first time. `flight_state` puts the signals on one 10 Hz time base, with
+- `acdesign.flightlog`: `FlightLog` reads ArduPilot `.bin` logs with
+  `ardupilot_log_reader` (the `flight` extra, rebased on PyFlightCoach
+  2026-12-14), cached outside the repo (ACDESIGN_CACHE, default
+  ~/.cache/acdesign). A 100-200 MB log takes 10-20 s the first time.
+  `FlightLog.flight()` is the `flightdata.Flight`, with the throttle, CTUN
+  airspeed and angle of attack added. `flight_state` takes the `Flight`'s
+  signals onto one 10 Hz time base, with
   density from the logged static pressure and ISA temperature and true airspeed
   from the logged (equivalent) airspeed. `estimate_airspeed_scale` fits the
   pitot scale from the wind triangle. `steady_windows` cuts glides and steady
@@ -211,6 +244,18 @@ The model's ends take the polar end and the propulsion end together (high drag
 with low efficiency), so its band is wider than the sweeps', which add the two
 in quadrature: the predicted high end is +35% at 15 m/s against the sweep's +26%.
 
+Rebased on PyFlightCoach (2026-12-14): the hand-written pymavlink reader and
+signal alignment were replaced by `ardupilot_log_reader` and `flightdata.Flight`.
+The SITL fit is unchanged (glide CD 0.0788 against 0.0787; the IMU check moves
+from 0.0770 to 0.0780, as `Flight` removes the EKF's accelerometer bias). On
+MACE0 the glide windows are the same 175, and there are 74 powered fit windows
+instead of 62 and 109 Kenya windows instead of 103 (the throttle and battery
+signals now come through `Flight`'s nearest-sample merge before the grid). The
+ratios above move by 0.01 at most: predicted 0.83 / 1.53 / 1.71, flight 0.95 /
+1.01 / 1.10, hybrid 0.83 / 1.01 / 1.09. The flight polar's likely end goes from
+CD0 0.0206, k 0.0089 to 0.0203, 0.0104 and its efficiency from 0.65 to 0.64.
+The predicted model (`mace0_predicted.json`) does not change.
+
 Not in phase 1: the solar part of the model (phase 2, with the sun), reading
 `.tlog` telemetry (phase 3), CLmax from flight (the flight models take the
 predicted 0.63), and a weighted blend of prediction and flight beyond the
@@ -243,12 +288,14 @@ Proposed and going ahead unless you say otherwise:
 
 6. **Simulation fidelity**: our own kinematic simulator for planning and
    optimisation, with SITL as a cross-check for scripted paths and the final plan.
-7. **New dependencies**: pymavlink (logs and MAVLink), pvlib for sun position and
-   clear-sky irradiance, Plotly Dash for the dashboard. Live and forecast code go
-   in an optional extra, like `examples`.
+7. **New dependencies**: the PyFlightCoach libraries (`flightdata`,
+   `ardupilot_log_reader`, with pymavlink) in the `flight` extra, pvlib for sun
+   position and clear-sky irradiance, Plotly Dash for the dashboard. Live and
+   forecast code go in an optional extra, like `examples`.
 8. **Where the code lives**: `src/acdesign/flightlog/`, `src/acdesign/mission/`
    and `src/acdesign/live/` in this repo, with each aircraft's model and missions
-   under `examples/`.
+   under `examples/`. General flight-data handling (`.tlog` and live MAVLink into
+   a `Flight`) goes into PyFlightCoach (2026-12-14).
 
 ## Related items
 

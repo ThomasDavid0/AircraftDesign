@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 examples = ["marimo>=0.20"]
-flight = ["pymavlink>=2.4.49"]
+flight = ["flightdata[dataflash]>=0.3.10", "pymavlink>=2.4.49"]  # PyFlightCoach; flightdata needs pandas 3
 
 [build-system]
 requires = ["hatchling"]
