@@ -5,11 +5,11 @@ y north, z up (m), with heights above mean sea level. Winds are the velocity of
 the air (the direction it blows towards), as ArduPilot logs them, in the same
 frame.
 
-- Air: the standard atmosphere with a temperature offset (`isa`), as a
-  `geometry.Air`. Pressure is hydrostatic with the shifted temperature.
-- Wind: `WindProfile`, wind against height and optionally time, tabulated and
-  interpolated linearly (held constant beyond the table). `wind_model` gives a
-  `flightdata.WindModel` for flightdata's `Environment`.
+- Air: the standard atmosphere with a temperature offset (`isa`, geometry's
+  `Air.isa`). Pressure is hydrostatic with the shifted temperature.
+- Wind: `WindProfile`, wind against height and optionally time, a flightdata
+  `WindModel.table` (interpolated linearly, held constant beyond the table)
+  with constructors for forecast-style winds and a log's EKF wind.
 - Sun: `Sun`, the sun's position from pvlib and the clear-sky irradiance from
   pvlib's Ineichen-Perez model with the Linke turbidity of the site, at the
   aircraft's height, times a cloud factor. The cloud factor is the fraction of
@@ -35,32 +35,16 @@ from scipy.interpolate import RegularGridInterpolator
 
 from acdesign.atmosphere import sutherland_viscosity
 
-R = 287.058
-G0 = 9.80665
-ISA_T0 = 288.15
 ISA_P0 = 101325.0
-ISA_LAPSE = 0.0065
-ISA_TROPOPAUSE = 11000.0
 
 
 def isa(height, temperature_offset: float = 0.0, sea_level_pressure: float = ISA_P0) -> g.Air:
     """The standard atmosphere at geopotential heights (m, up to 20 km) with the
-    temperature shifted by temperature_offset (K) at every height.
-
-    Pressure follows from the hydrostatic equation with the shifted temperature
-    and sea_level_pressure (Pa) at height 0, so on a warm day the pressure aloft
-    is higher than on the standard day and the density changes less than the
-    temperature alone says.
-    """
-    h = np.atleast_1d(np.asarray(height, float))
-    if np.any(h > 20000):
-        raise ValueError("isa covers heights up to 20 km")
-    T0 = ISA_T0 + temperature_offset
-    ht = np.minimum(h, ISA_TROPOPAUSE)
-    T = T0 - ISA_LAPSE * ht
-    p = sea_level_pressure * (T / T0) ** (G0 / (R * ISA_LAPSE))
-    p = np.where(h > ISA_TROPOPAUSE, p * np.exp(-G0 * (h - ISA_TROPOPAUSE) / (R * T)), p)
-    return g.Air.from_pt(p, T)
+    temperature shifted by temperature_offset (K) at every height: geometry's
+    `Air.isa`. Pressure is hydrostatic with the shifted temperature from
+    sea_level_pressure (Pa), so on a warm day the pressure aloft is higher than
+    on the standard day."""
+    return g.Air.isa(height, temperature_offset, sea_level_pressure)
 
 
 # --- wind ----------------------------------------------------------------------------
@@ -76,7 +60,8 @@ def wind_from(speed, direction_from) -> tuple[np.ndarray, np.ndarray]:
 
 @dataclass
 class WindProfile:
-    """Wind against height (m AMSL) and optionally time (s), tabulated.
+    """Wind against height (m AMSL) and optionally time (s), tabulated: a
+    flightdata `WindModel.table` with constructors for forecasts and logs.
 
     east and north have shape (heights,) or, with times, (times, heights).
     Interpolated linearly, held at the end values outside the table.
@@ -88,25 +73,16 @@ class WindProfile:
     times: np.ndarray | None = None
 
     def __post_init__(self):
+        from flightdata import WindModel
+
         self.heights = np.atleast_1d(np.asarray(self.heights, float))
-        self.east = np.asarray(self.east, float)
-        self.north = np.asarray(self.north, float)
-        shape = (len(self.heights),) if self.times is None else (len(self.times), len(self.heights))
         if self.times is not None:
             self.times = np.atleast_1d(np.asarray(self.times, float))
-        self.east = np.broadcast_to(self.east, shape).copy()
-        self.north = np.broadcast_to(self.north, shape).copy()
-        if len(self.heights) == 1:  # a uniform wind: two equal rows so the interpolators work
-            self.heights = np.r_[self.heights, self.heights + 1]
-            self.east = np.stack([self.east, self.east], axis=-1).reshape(*shape[:-1], 2)
-            self.north = np.stack([self.north, self.north], axis=-1).reshape(*shape[:-1], 2)
-        if self.times is not None and len(self.times) == 1:
-            self.times = np.r_[self.times, self.times + 1]
-            self.east, self.north = np.r_[self.east, self.east], np.r_[self.north, self.north]
-        grid = (self.heights,) if self.times is None else (self.times, self.heights)
-        kw = dict(bounds_error=False, fill_value=None)  # points are clipped to the table first
-        self._e = RegularGridInterpolator(grid, self.east, **kw)
-        self._n = RegularGridInterpolator(grid, self.north, **kw)
+        shape = (len(self.heights),) if self.times is None else (len(self.times), len(self.heights))
+        self.east = np.broadcast_to(np.asarray(self.east, float), shape).copy()
+        self.north = np.broadcast_to(np.asarray(self.north, float), shape).copy()
+        wind = np.stack([self.east, self.north, np.zeros(shape)], axis=-1)
+        self.model = WindModel.table(self.heights, wind, self.times)
 
     @staticmethod
     def calm() -> "WindProfile":
@@ -141,24 +117,20 @@ class WindProfile:
 
     def __call__(self, height, time=None) -> tuple[np.ndarray, np.ndarray]:
         """(east, north) wind (m/s) at heights (m AMSL) and times (s)."""
-        h = np.clip(np.asarray(height, float), self.heights[0], self.heights[-1])
-        if self.times is None:
-            pts = h[..., None]
-        else:
-            t = np.zeros_like(h) if time is None else np.broadcast_to(np.asarray(time, float), h.shape)
-            pts = np.stack([np.clip(t, self.times[0], self.times[-1]), h], axis=-1)
-        return self._e(pts).reshape(h.shape), self._n(pts).reshape(h.shape)
+        h = np.asarray(height, float)
+        t = np.zeros_like(h) if time is None else np.broadcast_to(np.asarray(time, float), h.shape)
+        p = self.model(h.ravel(), t.ravel())
+        return p.x.reshape(h.shape), p.y.reshape(h.shape)
 
     def wind_model(self, origin_height: float = 0.0):
         """A flightdata.WindModel of this profile, taking heights above the
         origin (as flightdata's Environment.from_flight_wmodel gives them)."""
         from flightdata import WindModel
 
-        def func(height, time):
-            e, n = self(np.asarray(height, float) + origin_height, time)
-            return g.Point(e, n, np.zeros_like(e))
-
-        return WindModel(func, "table", [self.heights, self.east, self.north, self.times])
+        if origin_height == 0:
+            return self.model
+        wind = np.stack([self.east, self.north, np.zeros_like(self.east)], axis=-1)
+        return WindModel.table(self.heights - origin_height, wind, self.times)
 
 
 # --- sun -----------------------------------------------------------------------------

@@ -35,6 +35,8 @@ flight = [
     { name = "flightdata", extra = ["dataflash"] },
 ]
 mission = [
+    { name = "ardupilot-log-reader", extra = ["pymavlink"] },
+    { name = "flightdata", extra = ["dataflash"] },
     { name = "pvlib" },
 ]
 
@@ -46,6 +48,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "acdesign", extras = ["flight"], marker = "extra == 'mission'" },
     { name = "ardupilot-log-reader", extras = ["pymavlink"], marker = "extra == 'flight'", editable = "packages/ArdupilotLogReader" },
     { name = "beautifulsoup4", specifier = ">=4.13.5" },
     { name = "flightdata", extras = ["dataflash"], marker = "extra == 'flight'", editable = "packages/FlightData" },

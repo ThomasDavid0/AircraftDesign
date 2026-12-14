@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: check the phase 2 results and lift the frozen rulesets on geometry and FlightData (decision 11); then agent: move ISA and wind there, phase 3"
+next: "User: check the phase 2 results; merge and release geometry isa-air, FlightData wind-table and ArdupilotLogReader fix-pickle before main; then agent: phase 3"
 updated: 2026-12-14
 where: "branch mission-model"
 ---
@@ -386,10 +386,9 @@ Two things found on the way:
   (pushed; the submodule here points at it; acdesign does not rely on it).
 - PyFlightCoach's geometry and FlightData repositories on GitHub are frozen
   (rulesets block all branch creation and updates; "development continues
-  privately"). The ISA with an offset written for geometry's `Air` could not be
-  pushed, so it and the tabulated wind are in `acdesign.mission.environment`,
-  returning geometry and flightdata types until the repositories are unfrozen
-  (decision 11).
+  privately"). They were unfrozen the same day (decision 11), and the ISA with
+  an offset and the tabulated wind moved into them; `acdesign.mission.environment`
+  uses them. The SITL and MACE0 results above do not change.
 
 ## Decisions
 
@@ -449,10 +448,13 @@ Proposed and going ahead unless you say otherwise:
     versions, but development of the Python geometry, FlightData and
     ArdupilotLogReader continues in public, so general flight-data changes
     (ISA with an offset, a tabulated wind model, `.tlog` and live MAVLink into
-    a `Flight`) go there as planned. geometry and FlightData carry "frozen"
-    rulesets and descriptions on GitHub that have to be lifted first. Once
-    they are, the ISA and the wind table move from `acdesign.mission.environment`
-    into geometry and FlightData.
+    a `Flight`) go there as planned. The "frozen" rulesets on geometry and
+    FlightData were deleted and their descriptions changed to "in public
+    development" (2026-12-14, with the user's go-ahead). The ISA with an offset
+    is now geometry's `Air.isa` (branch `isa-air`) and the wind table
+    FlightData's `WindModel.table` (branch `wind-table`); both are pushed and
+    the submodules here point at them. Before this branch merges to `main` they
+    have to be merged, released to PyPI and their floors raised.
 
 ## Related items
 

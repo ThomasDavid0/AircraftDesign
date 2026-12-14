@@ -39,6 +39,6 @@ items = ["tasks/f3a-avl-model"]
 name = "Mission model"
 issue = 6
 status = "Now"
-next = "User: check phase 2 results and lift the frozen rulesets on geometry and FlightData (decision 11); confirm field setup and test aircraft; then agent: phase 3"
+next = "User: check phase 2 results; merge and release the PyFlightCoach branches before main; confirm field setup and test aircraft; then agent: phase 3"
 where = "branch mission-model"
 items = ["plans/mission-model"]

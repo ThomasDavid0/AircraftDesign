@@ -20,8 +20,11 @@ dependencies = [
 examples = ["marimo>=0.20"]
 # PyFlightCoach (packages/, as git submodules); flightdata needs pandas 3
 flight = ["flightdata[dataflash]>=0.3.10", "ardupilot-log-reader[pymavlink]>=0.4.1"]
+# the mission simulator; its environment and output are flightdata and geometry
+# types (Air.isa and WindModel.table are unreleased: see the note below)
 mission = [
     "pvlib>=0.16.1",
+    "acdesign[flight]",
 ]
 
 [build-system]
