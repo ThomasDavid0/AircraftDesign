@@ -169,6 +169,26 @@ class MomentumPropulsion(PropulsionMap):
 
 
 @dataclass
+class PolynomialPropulsion(PropulsionMap):
+    """power = idle + c1 T + c2 T^2, independent of airspeed: an empirical map
+    for a battery power that follows the thrust but not momentum theory (ArduPilot
+    SITL's plane draws 50 A x throttle^2 with thrust in proportion to throttle).
+    Points above max_power can't be flown."""
+
+    c1: float
+    c2: float
+    idle_power: float = 0.0
+    off_power: float = 0.0
+    max_power: float = np.inf
+
+    def power(self, thrust, airspeed, rho):
+        T = np.clip(np.asarray(thrust, float), 0, None)
+        p = self.idle_power + self.c1 * T + self.c2 * T**2
+        p = np.broadcast_to(p, np.broadcast(T, np.asarray(airspeed), np.asarray(rho)).shape)
+        return p, p <= self.max_power
+
+
+@dataclass
 class TablePropulsion(PropulsionMap):
     """Battery power tabulated on a (rho, airspeed, thrust) grid. Points off the
     grid, or flagged infeasible in the table, can't be flown."""
@@ -196,7 +216,9 @@ class TablePropulsion(PropulsionMap):
         return p, (self._ok(pts) > 0.999) & np.isfinite(p)
 
 
-_KINDS = {c.__name__: c for c in (QuadraticPolar, TablePolar, MomentumPropulsion, TablePropulsion)}
+_KINDS = {
+    c.__name__: c for c in (QuadraticPolar, TablePolar, MomentumPropulsion, PolynomialPropulsion, TablePropulsion)
+}
 
 
 def _from_dict(d: dict):

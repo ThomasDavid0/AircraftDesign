@@ -168,24 +168,25 @@ class Simulator:
         e = self.env.at(t, h)
         return float(self.model.operate(V, e["rho"], e["T"], self.mass, end=end)["power"])
 
-    def return_energy(self, a: _Air, end="likely") -> float:
-        """Battery energy (Wh) to fly home from a at the cruise airspeed and
-        height, against the wind, then land (descending, motor nearly off).
-        No solar power is counted. inf if the aircraft can't make headway."""
-        dist = np.hypot(a.x, a.y)
-        e = self.env.at(a.t, a.h)
+    def return_energy(self, t: float, x: float, y: float, h: float, end="likely") -> float:
+        """Battery energy (Wh) to fly home from (x, y, h) at time t at the cruise
+        airspeed and that height, against the wind, then land (descending, motor
+        nearly off). No solar power is counted. inf if the aircraft can't make
+        headway."""
+        dist = np.hypot(x, y)
+        e = self.env.at(t, h)
         V = self.s.airspeed
         if dist < 1:
             ground = V
         else:
-            ux, uy = -a.x / dist, -a.y / dist  # towards home
+            ux, uy = -x / dist, -y / dist  # towards home
             along = e["wind_e"] * ux + e["wind_n"] * uy
             cross = -e["wind_e"] * uy + e["wind_n"] * ux
             ground = np.sqrt(max(V**2 - cross**2, 0)) + along
         if ground <= 0.5:
             return np.inf
-        cruise = self.level_power(V, a.h, a.t, end) * dist / ground / 3600
-        descent = (a.h - self.env.site.alt) / self.s.land_sink
+        cruise = self.level_power(V, h, t, end) * dist / ground / 3600
+        descent = max(h - self.env.site.alt, 0.0) / self.s.land_sink
         return float(cruise + self.model.propulsion[end].off_power * descent / 3600)
 
     # --- guidance ---
@@ -272,7 +273,7 @@ class Simulator:
             chi_d, ff, h_d, done = self._guide(leg, a, prev_xy, we, wn, mem)
             if isinstance(leg, Loiter) and leg.unlimited:
                 left = bat.energy_between(0, a.soc) - reserve_wh
-                if left <= self.return_energy(a, end):
+                if left <= self.return_energy(a.t, a.x, a.y, a.h, end):
                     done = True
                     logger.info(f"unlimited loiter ends at {a.t:.0f} s: the energy left only takes it home")
             if done:

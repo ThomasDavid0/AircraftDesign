@@ -165,3 +165,21 @@ def test_polar_from_glides_needs_enough_windows():
     w = synthetic_windows(n=3)
     with pytest.raises(ValueError, match="need at least 5"):
         polar_from_glides(w[w.kind == "glide"], MASS, S, CHORD)
+
+
+def test_polynomial_propulsion_fit_recovers_a_sitl_like_battery():
+    """SITL: power = V x 50 A x (T / 28 N)^2, no momentum theory."""
+    from acdesign.performance.model import PolynomialPropulsion
+
+    true = PolynomialPropulsion(0.0, 12.6 * 50 / 28**2, 0.0, 0.0)
+    w = synthetic_windows()
+    powered = w[w.kind == "powered"].copy()
+    m = true_model()
+    op = m.operate(powered.tas, powered.rho, None, MASS, 1.0, powered.climb, 0.0)
+    powered["power_prop"] = true.power(op["thrust"], powered.tas, powered.rho)[0]
+    fitted = model_from_flight(w[w.kind == "glide"], powered, "sitl", MASS, S, CHORD, 1.1, 1, 0.25,
+                               propulsion_kind="polynomial")  # fmt: skip
+    p = fitted.propulsion["likely"]
+    assert isinstance(p, PolynomialPropulsion) and p.c2 == approx(true.c2, rel=0.05)
+    T = np.array([5.0, 10.0])
+    assert fitted.propulsion["low"].power(T, 15, 1.0)[0].tolist() <= fitted.propulsion["high"].power(T, 15, 1.0)[0].tolist()

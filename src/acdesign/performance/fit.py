@@ -33,6 +33,7 @@ from .model import (
     G,
     MomentumPropulsion,
     PerformanceModel,
+    PolynomialPropulsion,
     QuadraticPolar,
     TablePolar,
     TablePropulsion,
@@ -272,6 +273,34 @@ def _thrust_power(pts: pd.DataFrame, n_props: int, diameter: float) -> np.ndarra
     return (pts.thrust * (pts.tas + vi)).to_numpy()
 
 
+def _fit_polynomial(pts: pd.DataFrame) -> tuple[float, float, float]:
+    """(idle, c1, c2) for power = idle + c1 T + c2 T^2, all at least zero."""
+    T, P = pts.thrust.to_numpy(), pts.power.to_numpy()
+    sol = least_squares(lambda x: x[0] + x[1] * T + x[2] * T**2 - P, [10.0, 1.0, 0.1], loss="soft_l1",
+                        f_scale=10.0, bounds=([0, 0, 0], [np.inf, np.inf, np.inf]))  # fmt: skip
+    return tuple(float(v) for v in sol.x)
+
+
+def polynomial_from_powered(
+    pts: pd.DataFrame, off_power: float, max_power: float, n_boot: int, seed: int
+) -> dict[str, PolynomialPropulsion]:
+    """Polynomial maps at the three ends: the ends scale c1 and c2 so the power
+    at the median window's thrust is at the bootstrap's 10th and 90th percentile."""
+    idle, c1, c2 = _fit_polynomial(pts)
+    T_med = float(np.median(pts.thrust))
+    rng = np.random.default_rng(seed)
+    boot = []
+    for _ in range(n_boot):
+        i, a, b = _fit_polynomial(pts.iloc[rng.integers(0, len(pts), len(pts))])
+        boot.append(i + a * T_med + b * T_med**2)
+    likely = c1 * T_med + c2 * T_med**2
+    out = {}
+    for end in ENDS:
+        f = 1.0 if end == "likely" else max(np.quantile(boot, QUANTILES[end]) - idle, 1e-9) / max(likely, 1e-9)
+        out[end] = PolynomialPropulsion(c1 * f, c2 * f, idle, off_power, max_power)
+    return out
+
+
 def propulsion_from_powered(
     powered: pd.DataFrame,
     polars: dict,
@@ -284,7 +313,8 @@ def propulsion_from_powered(
     max_power: float = np.inf,
     n_boot: int = 200,
     seed: int = 0,
-) -> tuple[dict[str, MomentumPropulsion], pd.DataFrame]:
+    kind: str = "momentum",
+) -> tuple[dict, pd.DataFrame]:
     """Momentum propulsion maps at the three ends, fitted against the likely polar.
 
     The idle power and efficiency are fitted to all the windows. For the low and
@@ -299,6 +329,10 @@ def propulsion_from_powered(
     pts = pts[pts.thrust > 0]
     if len(pts) < 5:
         raise ValueError(f"{len(pts)} powered windows with positive thrust, need at least 5")
+    if kind == "polynomial":
+        return polynomial_from_powered(pts, off_power, max_power, n_boot, seed), pts
+    if kind != "momentum":
+        raise ValueError(f"propulsion kind must be momentum or polynomial, not {kind}")
     idle, eff = _fit_propulsion(pts, n_props, diameter)
     X_med = float(np.median(_thrust_power(pts, n_props, diameter)))
     rng = np.random.default_rng(seed)
@@ -331,11 +365,13 @@ def model_from_flight(
     n_boot: int = 200,
     seed: int = 0,
     airspeed_calibration: list | None = None,
+    propulsion_kind: str = "momentum",
 ) -> PerformanceModel:
     """A model fitted to steady windows. With `polars` given (e.g. a predicted
     model's), only the propulsion is fitted and the glides may be empty.
     off_power (motor off) is the median propulsion-battery power in the glides
-    unless given.
+    unless given. propulsion_kind "polynomial" fits PolynomialPropulsion
+    instead of MomentumPropulsion (for SITL).
 
     airspeed_calibration is the `AirspeedCalibration` of each log the windows
     come from (flightlog.airspeed_calibration). It is checked against the
@@ -369,8 +405,9 @@ def model_from_flight(
     else:
         report["polar"] = "given"
     propulsion, _ = propulsion_from_powered(
-        powered, polars, mass, S, chord, n_props, diameter, off_power, max_power, n_boot, seed
+        powered, polars, mass, S, chord, n_props, diameter, off_power, max_power, n_boot, seed, propulsion_kind
     )
+    report["propulsion"] = propulsion_kind
     return PerformanceModel(name, mass, S, chord, cl_max, polars, propulsion, report)
 
 
