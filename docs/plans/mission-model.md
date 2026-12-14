@@ -66,8 +66,8 @@ live tool. Where a need is general flight-data handling and PyFlightCoach lacks
 it (reading `.tlog` files and a live MAVLink stream into a `Flight`), it goes into
 PyFlightCoach, not acdesign.
 
-Two things to know: `flightdata` 0.3.10 needs pandas 3 (acdesign runs on pandas
-2.3 and 3), and `Environment.from_flight` takes density from the logged board
+Two things to know: `flightdata` 0.3.10 needs pandas 3, which the uv environment
+uses (acdesign itself also still runs on pandas 2.3), and `Environment.from_flight` takes density from the logged board
 temperature, so `flight_state` does not use it for density.
 
 ```
@@ -175,12 +175,18 @@ since the simulator is cheap.
 | --- | --- | --- | --- |
 | 1 | Log reader and segment extraction; `PerformanceModel` from prediction and from logs; save and load | MACE0 model from prediction and from its logs, predicted against measured power agrees within the stated range; a model fitted from a SITL log | before the new year |
 | 2 | Environment (atmosphere, wind, sun), battery, `.waypoints` reader, simulator, feasibility report | A past MACE0 flight replayed: predicted battery used against actual; a SITL mission predicted against the SITL log | before the new year |
-| 3 | Live tool: MAVLink input, replay, state estimate, forward prediction, residuals, dashboard | Runs against SITL through Mission Planner's mirror, then on the test aircraft's flights | first version before the new year |
+| 3 | Live tool: MAVLink input (`.tlog` and live MAVLink into a `Flight`, in FlightData), replay, state estimate, forward prediction, residuals, dashboard | Runs against SITL through Mission Planner's mirror, then on the test aircraft's flights | first version before the new year |
 | 4 | MACE2: model from prediction, then fitted to the new-year test flights | MACE2 model with flight-narrowed ranges | January |
 | 5 | Forecasts, Monte Carlo, optimisation, SITL cross-check for scripted paths | Plan for a February mission with its feasibility and margins | January to February |
 
 Phases 1 to 3 are a thin slice end to end before they are made thorough: replaying
 a flown flight exercises the model, the simulator and the live tool together.
+
+Changes made in the PyFlightCoach submodules along the way are pushed to their own
+repositories as each phase finishes. Before this branch merges to `main`, any that
+acdesign relies on are merged and released to PyPI there and their floors raised
+in `pyproject.toml`; for the February campaign that release has to land in
+January at the latest, so the field laptop can install from PyPI if need be.
 
 ## Phase 1 results (2026-12-11)
 
