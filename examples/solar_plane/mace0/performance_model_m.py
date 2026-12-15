@@ -113,8 +113,8 @@ def _(mo):
       (and the solar cells), at low, likely and high ends, with no AVL inside. It is
       what the simulator and the live tool call. It can be made three ways:
         - **predicted model**: fitted to the prediction's sweeps alone;
-        - **flight model**: fitted to the flight logs alone (the glides give the polar,
-          the powered windows the propulsion);
+        - **flight model**: fitted to the flight logs alone (the glides with the props
+          folded give the polar, the powered windows the propulsion);
         - **hybrid model**: the predicted polar with the propulsion fitted to the logs.
           This is the MACE0 model accepted for the mission work.
     - **Flight data**: steady 8 s windows cut from the ArduPilot logs, gliding or
@@ -214,7 +214,8 @@ def _(mo):
     straight-line fit of height and of airspeed over the 8 s. A long glide gives several
     points, at different airspeeds if the airspeed drifts. The small dots are the
     windows; the big markers are the median of the windows in each 1 m/s bin of EAS, the
-    bars their quartiles. The windows are what the flight model is fitted to.
+    bars their quartiles. The flight model's polar is fitted to the folded-prop windows
+    only; its propulsion to the powered windows of all three UK logs.
 
     The hybrid model's polar *is* the predicted model's, so the two share one curve.
     """)
@@ -236,7 +237,7 @@ def _(
     band(_fig, _s.cl, _s.cd, _s.cd_low, _s.cd_high, SWEEP, "Prediction (AVL + build-up)", 1, 2, legend=False)
     for _k in ("predicted", "flight"):
         _l = level[_k]
-        _name = "Predicted model (= hybrid polar)" if _k == "predicted" else NAMES[_k] + " (fitted to both)"
+        _name = "Predicted model (= hybrid polar)" if _k == "predicted" else NAMES[_k] + " (folded glides)"
         _ld_m = {e: _l[e]["cl"] / _l[e]["cd"] for e in ENDS}
         band(_fig, V, _ld_m["likely"], _ld_m["high"], _ld_m["low"], COLOURS[_k], _name, 1, 1, dash="dash")
         band(_fig, _l["likely"]["cl"], _l["likely"]["cd"], _l["low"]["cd"], _l["high"]["cd"], COLOURS[_k], _name,
@@ -415,7 +416,7 @@ def _(
 
 @app.cell
 def _(
-    COLOURS, ENDS, KENYA, DATA, NAMES, binned_median, compare, data_trace, go, glides, make_subplots, mass, mo,
+    COLOURS, ENDS, KENYA, PROPS, DATA, NAMES, binned_median, compare, data_trace, go, glides, make_subplots, mass, mo,
     models, np, pd, powered_check, powered_fit, style,
 ):
     _keys = ("predicted", "flight", "hybrid")
@@ -443,8 +444,9 @@ def _(
     _rows = []
     for _k in _keys:
         _r = dict(model=NAMES[_k])
-        for _label, _w in (("fit glides, CD", glides), ("fit powered, power", powered_fit),
-                           ("kenya_1 powered, power", powered_check)):  # fmt: skip
+        for _label, _w in (("folded glides, CD", glides[glides.log.map(PROPS) == "folded"]),
+                           ("freewheeling glides, CD", glides[glides.log.map(PROPS) != "folded"]),
+                           ("fit powered, power", powered_fit), ("kenya_1 powered, power", powered_check)):  # fmt: skip
             _cmp = compare(models[_k], _w, mass)
             _r[_label] = round(float(_cmp.measured.sum() / _cmp.likely.sum()), 2)
         _rows.append(_r)

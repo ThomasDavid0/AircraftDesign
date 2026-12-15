@@ -4,8 +4,9 @@ Makes three models (acdesign.performance.model.PerformanceModel):
 
 - predicted: from the committed airspeed sweeps (mace0.py; no AVL run here),
   saved to mace0_predicted.json next to this script;
-- flight: polar fitted to the glides and propulsion to the powered windows of
-  the logs in FIT_LOGS;
+- flight: polar fitted to the glides of FOLDED_GLIDE_LOGS (the only flight
+  with the props folded in the glides) and propulsion to the powered windows
+  of the logs in FIT_LOGS;
 - hybrid: the predicted polar with the propulsion fitted to the same powered
   windows.
 
@@ -41,6 +42,10 @@ OUT = HERE / "flight_test_data"
 SETUP = LogSetup(propulsion_batteries=(0, 1), solar_batteries=(2, 3))
 FIT_LOGS = ["mace_02_glides.bin", "mace_02_glides_crash.bin", "mace_02_thrust.bin"]
 CHECK_LOGS = ["kenya_1.BIN"]
+# The props folded in the glides only on the last glide flight (September, ESC brake set). On every
+# other flight they freewheeled, which adds about 0.006-0.007 to CD (docs/mace0_flight_test_review.md),
+# so only these glides describe the airframe's polar.
+FOLDED_GLIDE_LOGS = ["mace_02_glides_crash.bin"]
 # Two 12x6 props, as in mace0.py; not confirmed (docs/tasks/propulsion-hardware.md)
 N_PROPS, DIAMETER = 2, 12 * INCH
 
@@ -106,6 +111,8 @@ def main():
     print("\n" + info.round(3).to_string(index=False))
     calibrations = [wins[n][2]["calibration"] for n in FIT_LOGS]
     glides = pd.concat([wins[n][0] for n in FIT_LOGS], ignore_index=True)
+    folded = glides[glides.log.isin(FOLDED_GLIDE_LOGS)]
+    freewheeling = glides[~glides.log.isin(FOLDED_GLIDE_LOGS)]
     powered = pd.concat([wins[n][1] for n in FIT_LOGS], ignore_index=True)
     max_power = max(wins[n][2]["max_power"] for n in FIT_LOGS)
     common = dict(
@@ -118,9 +125,15 @@ def main():
         diameter=DIAMETER,
         max_power=max_power,
         airspeed_calibration=calibrations,
+        # electronics with the motor off: every glide, whatever the props did
+        off_power=float(glides.power_prop.median()),
     )
     flight = model_from_flight(
-        glides, powered, **common, source=f"fitted to {', '.join(FIT_LOGS)}; CLmax from the prediction"
+        folded,
+        powered,
+        **common,
+        source=f"polar fitted to the folded-prop glides of {', '.join(FOLDED_GLIDE_LOGS)}; propulsion to the "
+        f"powered windows of {', '.join(FIT_LOGS)}; CLmax from the prediction",
     )
     hybrid = model_from_flight(
         glides,
@@ -142,7 +155,8 @@ def main():
     check_p = pd.concat([wins[n][1] for n in CHECK_LOGS], ignore_index=True)
     rows = []
     for model in (predicted, flight, hybrid):
-        for label, w in (("fit glides", glides), ("fit powered", powered), ("check glides", check_g), ("check powered", check_p)):
+        for label, w in (("folded glides", folded), ("freewheeling glides", freewheeling), ("fit powered", powered),
+                         ("check glides", check_g), ("check powered", check_p)):  # fmt: skip
             if len(w) == 0:
                 continue
             c = compare(model, w, predicted.mass)
@@ -160,8 +174,14 @@ def main():
     print("\nMeasured against model (CD for glides, battery power for powered windows)")
     print(pd.DataFrame(rows).round(3).to_string(index=False))
 
+    for model in (predicted, flight):
+        c = compare(model, freewheeling, predicted.mass)
+        print(f"\nFreewheeling props over {model.name}'s polar: CD {np.median(c.measured - c.likely):+.4f} "
+              f"(median over {len(c)} windows; quartiles {np.percentile(c.measured - c.likely, 25):+.4f} to "
+              f"{np.percentile(c.measured - c.likely, 75):+.4f})")  # fmt: skip
+
     print("\nBinned by airspeed, flight model")
-    for w in (glides, powered, check_p):
+    for w in (folded, freewheeling, powered, check_p):
         print(binned(compare(flight, w, predicted.mass)).round(3).to_string(index=False))
 
     V = np.arange(9, 25, 1.0)

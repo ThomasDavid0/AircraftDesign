@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: look over the notebook (marimo run examples/solar_plane/mace0/performance_model_m.py); decide whether the flight model's polar is refitted to the folded-prop glides only"
+next: "User: look over the notebook (marimo run examples/solar_plane/mace0/performance_model_m.py)"
 updated: 2026-12-15
 where: "branch mission-model"
 ---
@@ -37,8 +37,8 @@ notebook holds no outputs; an exported HTML would hold the work data, so it is
 not committed.
 
 What it showed (2026-12-15, kenya_1, 61 min airborne): load charge 7869 mAh
-measured against 7728 hybrid (1.02), 7539 flight (1.04) and 4901 predicted
-(1.61). The packs' net charge was -5 mAh measured against -1529 mAh hybrid
+measured against 7728 hybrid (1.02), 7539 flight (1.04; 7925 and 0.99 after
+the refit below) and 4901 predicted (1.61). The packs' net charge was -5 mAh measured against -1529 mAh hybrid
 likely: the clear-sky solar model gives more than the cells delivered on that
 flight, as in the phase 2 replay. The mission with the hybrid model at 10:00
 needs 365 Wh of load with 355 Wh of sun; without sun the assumed pack runs out
@@ -57,6 +57,10 @@ polar to all the glide windows: 108 freewheeling (`mace_02_glides`, and one
 in `mace_02_thrust`) and 67 folded. So its polar carries part of the
 freewheeling props' drag, and its propulsion fit, whose thrust comes from that
 polar, makes up for it. The hybrid model takes the predicted polar and is not
-affected. Open: refit the flight model's polar to the folded glides only (and
-keep the freewheeling drag as a separate item for motor-off phases with the
-brake off).
+affected.
+
+Refitted the same day, at the user's go-ahead: the flight model's polar now
+comes from the folded glides only; the numbers are in the mission-model plan
+(phase 1, "Flight model refitted to the folded-prop glides"). On kenya_1 the
+flight model's load charge went from 7539 to 7925 mAh likely (measured 7869;
+measured over model 1.04 to 0.99).

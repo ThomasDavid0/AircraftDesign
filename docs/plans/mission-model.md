@@ -2,7 +2,7 @@
 state: needs-check
 code: branch
 next: "User: check the phase 3 results (acdesign-live on SITL and replayed logs); PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
-updated: 2026-12-14
+updated: 2026-12-15
 where: "branch mission-model; FlightData branch mavlink"
 ---
 
@@ -268,6 +268,43 @@ Not in phase 1: the solar part of the model (phase 2, with the sun), reading
 `.tlog` telemetry (phase 3), CLmax from flight (the flight models take the
 predicted 0.63), and a weighted blend of prediction and flight beyond the
 hybrid model.
+
+**Flight model refitted to the folded-prop glides (2026-12-15).** Only the last
+glide flight, `mace_02_glides_crash` (September, ESC brake set), had the props
+folded in the glides; on every other flight they freewheeled (the user,
+2026-12-15). The flight model's polar had been fitted to all 175 glide windows,
+108 of them freewheeling, so it carried part of the props' drag and its
+propulsion made up for it. `mace0_model.py` now fits the polar to the 67
+folded windows only (`FOLDED_GLIDE_LOGS`); the motor-off power is still the
+median over every glide, and the propulsion is fitted to the same powered
+windows. The predicted and hybrid models do not change, so nothing downstream
+of the hybrid (phases 2-5, the February plan, the live tool) moves.
+
+| Flight model, likely | Before | After |
+| --- | ---: | ---: |
+| CD0, k | 0.0203, 0.0104 | 0.0159, 0.0254 |
+| Overall efficiency, idle power | 0.64, 55 W | 0.49, 48 W |
+| Folded glides, measured / model CD | | 0.98 |
+| Freewheeling glides, measured / model CD | | 1.14 |
+| Fit powered windows, measured / model power | 1.01 | 1.00 |
+| kenya_1 powered windows (check) | 1.10 | 1.06 |
+| kenya_1 load charge, measured / model | 1.04 | 0.99 |
+
+- Freewheeling props sit CD +0.0055 above the refitted polar (median over the
+  108 windows, quartiles -0.003 to +0.013), in line with the flight-test
+  review's 0.006-0.007. That is drag for motor-off phases with the brake not
+  set; there is no item for it in the model.
+- The overall efficiency of 0.49 is close to the 0.47 the flight-test review
+  measured with its drag model.
+- The predicted polar reads 25% above the folded glides (measured over model
+  CD 0.75; 0.88 on the freewheeling ones), so the hybrid's propulsion fit
+  (efficiency 0.61) makes up for a polar that is high. Total power still
+  matches, but the split between drag and efficiency is off, which matters
+  where they scale differently (climb against cruise, other densities). Most
+  of the 25% may be the airspeed scale: September's 1.066 is from a
+  wind-triangle fit in about 6 m/s of wind, and CD goes with the inverse cube
+  of the scale (0.83 at 1.066). Without the scale, the drag review found the
+  September glides 0.001-0.002 above the model.
 
 ## Phase 2 results (2026-12-14)
 
