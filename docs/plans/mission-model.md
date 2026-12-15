@@ -327,9 +327,19 @@ models (all straight flight, then glides only):
   The error behaves as a ratio, not as a sensor zero.
 
 So the wind triangle reads the airspeed 3-7% low, differently on each day,
-and the cause is open: the probe's position (upwash, static source, the
-propwash under power), a change to the probe or tubes after the calibration,
-or a ratio error the wind triangle cannot see through (a heading bias).
+and the cause is open. From the user: ARSPD_RATIO was set once in the test
+campaign by ArduPilot's autocal in a loiter, and the pitot is on the nose of
+the central pod, out of the propwash and away from the wing. So the autocal
+(itself a wind-triangle estimate) and this fit disagree; a heading bias, or
+the probe's static source, are left.
+
+The notebook (`examples/solar_plane/mace0/performance_model_m.py`) takes the
+scale as a choice, each log's estimate or one value for every log, and
+refits the flight and hybrid models to it. With 1.00 for every log: flight
+model CD0 0.0190, k 0.0227, efficiency 0.53 (against 0.0159, 0.0254, 0.49
+with the estimates); hybrid efficiency 0.56 (0.61); measured over predicted
+model CD 0.84 on the folded glides (0.75) and power 1.68 on the fit powered
+windows (1.53); flight model on kenya_1's powered windows 1.11 (1.06).
 A gradient of 3.5 m/s per 100 m also matters for the glide drag: through a
 shear, the energy against the air changes by m V dW/dt, about +-5% of the
 drag power at 1 m/s sink, of opposite sign upwind and downwind. Mirrored

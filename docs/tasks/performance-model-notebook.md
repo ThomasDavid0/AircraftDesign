@@ -17,6 +17,9 @@ shows how the performance work fits together, on MACE0:
    sample as a heatmap (`flightlog.steady_samples`: the climb rate and dV/dt
    from a straight-line fit over a few seconds about each sample, the length
    on a slider).
+   The airspeed scale is a choice at the top: each log's wind-triangle
+   estimate, or one value for every log on a slider; the flight data and the
+   flight and hybrid models (refitted, about 2 s) follow it.
 2. Battery power against EAS in level flight at sea level: the prediction, the
    predicted, flight and hybrid models and the powered windows (brought to
    level flight with the flight model, and to sea level with sqrt(rho/rho0)),

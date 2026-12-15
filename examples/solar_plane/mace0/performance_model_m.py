@@ -20,7 +20,8 @@ def _():
     logger.remove()
     logger.add(sys.stderr, level="ERROR")
 
-    from mace0_model import CHECK_LOGS, FIT_LOGS, LOGS, OUT, SOLAR, log_windows, predicted_model
+    from mace0_model import (CHECK_LOGS, DIAMETER, FIT_LOGS, FOLDED_GLIDE_LOGS, LOGS, N_PROPS, OUT, SOLAR,
+                             log_windows, predicted_model)  # fmt: skip
     from mace0_replay import state_of
 
     from acdesign.atmosphere import ISA_RHO0
@@ -30,7 +31,7 @@ def _():
     from acdesign.mission.replay import airborne, log_utc, replay, replay_environment
     from acdesign.mission.simulator import SimSettings, Simulator
     from acdesign.mission.waypoints import Goto, Loiter, Pattern, SetSpeed, Takeoff
-    from acdesign.performance.fit import compare, glide_points
+    from acdesign.performance.fit import compare, glide_points, model_from_flight
     from acdesign.performance.model import ENDS, PerformanceModel
 
     SWEEP, PRED, FLIGHT, HYBRID, DATA, KENYA, SUN, GREY = (
@@ -83,13 +84,32 @@ def _():
         return go.Scatter(x=b.x, y=b.y, mode="markers", name=name, error_y=err, showlegend=showlegend,
                           marker=dict(size=9, color=colour, symbol=symbol, line=dict(color="white", width=1)))  # fmt: skip
 
+    G = 9.80665
+
+    def rescale_windows(w, r):
+        """Steady windows with their airspeed multiplied by r (an array, one per window)."""
+        w = w.copy()
+        for c in ("tas", "eas", "dVdt"):
+            w[c] = w[c] * r
+        w["edot"] = G * w.climb + w.tas * w.dVdt
+        w["airspeed_scale"] = w.airspeed_scale * r
+        return w
+
+    def rescale_state(state, r):
+        """A flight_state with its airspeed multiplied by r."""
+        state = state.copy()
+        for c in ("tas", "eas", "airspeed_scale"):
+            state[c] = state[c] * r
+        return state
+
     def cumulative(t, y):
         """Running trapezoidal integral of y over t (same units as y times t)."""
         y = np.nan_to_num(np.asarray(y, float))
         return np.r_[0.0, np.cumsum((y[1:] + y[:-1]) / 2 * np.diff(np.asarray(t, float)))]
 
     return (
-        Battery, CHECK_LOGS, COLOURS, DATA, FOLDED, FREE, GLIDE_LOGS, PROPS, steady_samples, ENDS, FIT_LOGS, FLIGHT, GREY, Goto, HYBRID, ISA_RHO0, KENYA, LOGS,
+        Battery, CHECK_LOGS, COLOURS, DATA, DIAMETER, FOLDED, FOLDED_GLIDE_LOGS, FREE, GLIDE_LOGS, N_PROPS, PROPS,
+        model_from_flight, rescale_state, rescale_windows, steady_samples, ENDS, FIT_LOGS, FLIGHT, GREY, Goto, HYBRID, ISA_RHO0, KENYA, LOGS,
         Loiter, MissionEnvironment, NAMES, OUT, PRED, Pattern, PerformanceModel, SOLAR, SUN, SWEEP, SetSpeed,
         SimSettings, Simulator, Site, Takeoff, airborne, band, binned_median, compare, cumulative, data_trace,
         glide_points, go, log_utc, log_windows, make_subplots, mo, np, pd, predicted_model, replay,
@@ -118,7 +138,7 @@ def _(mo):
         - **hybrid model**: the predicted polar with the propulsion fitted to the logs.
           This is the MACE0 model accepted for the mission work.
     - **Flight data**: steady 8 s windows cut from the ArduPilot logs, gliding or
-      under steady power, with each log's airspeed scale applied.
+      under steady power, with the airspeed scale chosen below applied.
 
     The flight and hybrid models are fitted on the three UK logs (`mace_02_*`).
     `kenya_1` (1800 m) is a check log: it took no part in any fit.
@@ -152,42 +172,118 @@ def _(mo):
 def _(HERE, OUT, PerformanceModel, SOLAR, mo, pd, predicted_model):
     sweep = pd.read_csv(HERE / "airspeed_sweep_sl.csv")
     predicted = predicted_model()
-    models = {"predicted": predicted}
+    saved_models = {}
     for _key in ("flight", "hybrid"):
         _path = OUT / f"mace0_{_key}.json"
         if _path.exists():
             _m = PerformanceModel.load(_path)
             _m.solar = _m.solar or SOLAR
-            models[_key] = _m
-    have_flight_models = {"flight", "hybrid"} <= set(models)
+            saved_models[_key] = _m
     mass, S, chord = predicted.mass, predicted.S, predicted.chord
-    mo.md(
-        f"Models loaded: {', '.join(models)}. Mass {mass} kg, wing area {S:.3f} m², chord {chord:.3f} m."
-        + ("" if have_flight_models else
-           f"\n\n**The flight and hybrid models are not in {OUT}**: run `mace0_model.py` with the logs first.")
-    )  # fmt: skip
-    return have_flight_models, mass, models, chord, S, sweep
+    mo.md(f"Mass {mass} kg, wing area {S:.3f} m², chord {chord:.3f} m.")
+    return chord, mass, predicted, S, saved_models, sweep
 
 
 @app.cell
-def _(CHECK_LOGS, FIT_LOGS, LOGS, have_flight_models, log_windows, mo, pd):
+def _(CHECK_LOGS, FIT_LOGS, LOGS, log_windows, mo, pd):
     _missing = [n for n in FIT_LOGS + CHECK_LOGS if not (LOGS / n).exists()]
-    mo.stop(
-        bool(_missing) or not have_flight_models,
-        mo.md(f"**MACE0 logs not found in {LOGS}** ({', '.join(_missing)}): set `MACE0_LOGS` in `.env`. "
-              "The flight-data sections are skipped; the mission at the end still runs."),
-    )  # fmt: skip
-    with mo.status.spinner("Reading the logs and cutting steady windows (cached after the first time)"):
-        _w = {n: log_windows(n) for n in FIT_LOGS + CHECK_LOGS}
-    glides = pd.concat([_w[n][0] for n in FIT_LOGS], ignore_index=True)
-    powered_fit = pd.concat([_w[n][1] for n in FIT_LOGS], ignore_index=True)
-    powered_check = pd.concat([_w[n][1] for n in CHECK_LOGS], ignore_index=True)
-    log_info = pd.DataFrame([dict(log=n, glide_windows=len(_w[n][0]), powered_windows=len(_w[n][1]),
-                                  density=round(float(_w[n][1].rho.median()), 3),
-                                  airspeed_scale=round(_w[n][2]["airspeed_scale"], 3),
-                                  used_for="fit" if n in FIT_LOGS else "check") for n in _w])  # fmt: skip
-    mo.output.replace(log_info)
-    return glides, powered_check, powered_fit
+    have_logs = not _missing
+    windows_est, est_scale, max_power = None, {}, None
+    if have_logs:
+        with mo.status.spinner("Reading the logs and cutting steady windows (cached after the first time)"):
+            _w = {n: log_windows(n) for n in FIT_LOGS + CHECK_LOGS}
+        windows_est = {n: (_w[n][0], _w[n][1]) for n in _w}
+        est_scale = {n: float(_w[n][2]["airspeed_scale"]) for n in _w}
+        max_power = max(_w[n][2]["max_power"] for n in FIT_LOGS)
+        _info = pd.DataFrame([dict(log=n, glide_windows=len(_w[n][0]), powered_windows=len(_w[n][1]),
+                                   density=round(float(_w[n][1].rho.median()), 3),
+                                   wind_triangle_scale=round(est_scale[n], 3), wind_triangle_rms=round(_w[n][2]["wind_triangle_rms"], 2),
+                                   used_for="fit" if n in FIT_LOGS else "check") for n in _w])  # fmt: skip
+        mo.output.replace(_info)
+    else:
+        mo.output.replace(mo.md(f"**MACE0 logs not found in {LOGS}** ({', '.join(_missing)}): set `MACE0_LOGS` in "
+                                "`.env`. The flight-data sections are skipped; the mission at the end runs on the "
+                                "saved models."))  # fmt: skip
+    return est_scale, have_logs, max_power, windows_est
+
+
+@app.cell
+def _(have_logs, mo):
+    scale_mode = mo.ui.radio(options=["Each log's wind-triangle estimate", "One value for every log"],
+                             value="Each log's wind-triangle estimate", label="Airspeed scale")  # fmt: skip
+    scale_value = mo.ui.slider(0.94, 1.10, step=0.005, value=1.0, show_value=True, debounce=True,
+                               label="True over logged airspeed, for every log")  # fmt: skip
+    _out = mo.vstack([
+        mo.md(r"""
+    ## The airspeed scale
+
+    The logged airspeed is ArduPilot's, with the `ARSPD_RATIO` (2.2216) that the
+    autocal set in a loiter during the test campaign; the pitot is on the nose of the
+    central pod, out of the propwash and away from the wing. The wind triangle on each
+    log (GPS ground velocity = scale x airspeed along the heading + wind) says the
+    logged airspeed reads 3-7% low; with a wind that changes with height or within a
+    minute it says the same (`docs/plans/mission-model.md`). With the autocal behind
+    it, a scale of 1 is just as plausible.
+
+    The scale matters most for drag: CL goes with the inverse square of it and CD with
+    about the inverse cube. Choose it here; the flight data, the flight and hybrid
+    models (refitted to the rescaled windows, about 2 s) and everything below follow.
+    The prediction and the predicted model do not depend on it.
+    """),
+        scale_mode,
+        scale_value,
+    ])  # fmt: skip
+    mo.output.replace(_out if have_logs else None)
+    return scale_mode, scale_value
+
+
+@app.cell
+def _(CHECK_LOGS, FIT_LOGS, est_scale, have_logs, np, pd, rescale_windows, scale_mode, scale_value, windows_est):
+    def scale_of(log):
+        """The airspeed scale in use for a log."""
+        return est_scale[log] if scale_mode.value.startswith("Each") else scale_value.value
+
+    glides = powered_fit = powered_check = None
+    if have_logs:
+        def _scaled(names, i):
+            parts = [rescale_windows(windows_est[n][i], np.full(len(windows_est[n][i]), scale_of(n) / est_scale[n]))
+                     for n in names if len(windows_est[n][i])]  # fmt: skip
+            return pd.concat(parts, ignore_index=True)
+
+        glides = _scaled(FIT_LOGS, 0)
+        powered_fit = _scaled(FIT_LOGS, 1)
+        powered_check = _scaled(CHECK_LOGS, 1)
+    return glides, powered_check, powered_fit, scale_of
+
+
+@app.cell
+def _(
+    DIAMETER, FOLDED_GLIDE_LOGS, N_PROPS, SOLAR, glides, have_logs, max_power, mo, model_from_flight, powered_fit,
+    predicted, saved_models,
+):
+    models = {"predicted": predicted}
+    if have_logs:
+        with mo.status.spinner("Fitting the flight and hybrid models at this airspeed scale"):
+            _common = dict(mass=predicted.mass, S=predicted.S, chord=predicted.chord, cl_max=predicted.cl_max,
+                           n_props=N_PROPS, diameter=DIAMETER, max_power=max_power,
+                           off_power=float(glides.power_prop.median()))  # fmt: skip
+            models["flight"] = model_from_flight(glides[glides.log.isin(FOLDED_GLIDE_LOGS)], powered_fit,
+                                                 "MACE0 flight", **_common)  # fmt: skip
+            models["hybrid"] = model_from_flight(glides, powered_fit, "MACE0 hybrid", polars=predicted.polars,
+                                                 **_common)  # fmt: skip
+        for _m in models.values():
+            _m.solar = _m.solar or SOLAR
+    else:
+        models.update(saved_models)
+    _f, _h = models.get("flight"), models.get("hybrid")
+    _rows = []
+    if _f is not None:
+        _rows.append(f"flight model CD0 {_f.polars['likely'].cd0:.4f}, k {_f.polars['likely'].k:.4f}, "
+                     f"efficiency {_f.propulsion['likely'].efficiency:.2f}")  # fmt: skip
+    if _h is not None:
+        _rows.append(f"hybrid model efficiency {_h.propulsion['likely'].efficiency:.2f}")
+    mo.md("Likely ends: " + "; ".join(_rows) if _rows else "Only the predicted model is available.")
+    return (models,)
 
 
 @app.cell
@@ -225,8 +321,9 @@ def _(mo):
 @app.cell
 def _(
     COLOURS, ENDS, FOLDED, FREE, ISA_RHO0, NAMES, PROPS, SWEEP, band, binned_median, chord, data_trace, glides,
-    glide_points, go, make_subplots, mass, models, np, S, style, sweep,
+    glide_points, go, have_logs, make_subplots, mass, mo, models, np, S, style, sweep,
 ):
+    mo.stop(not have_logs)
     V = np.arange(9.0, 24.01, 0.25)
     level = {k: {e: m.operate(V, ISA_RHO0, end=e) for e in ENDS} for k, m in models.items()}
     _s = sweep[sweep.cd.notna()]
@@ -291,7 +388,8 @@ def _(mo):
 
 
 @app.cell
-def _(GLIDE_LOGS, mo, state_of):
+def _(GLIDE_LOGS, have_logs, mo, state_of):
+    mo.stop(not have_logs)
     with mo.status.spinner("Reading the glide logs"):
         glide_states = {n: state_of(n)[0] for n in GLIDE_LOGS}
     return (glide_states,)
@@ -299,10 +397,11 @@ def _(GLIDE_LOGS, mo, state_of):
 
 @app.cell
 def _(
-    FLIGHT, PROPS, SWEEP, V, binned_median, chord, glide_points, glide_states, go, level, make_subplots, mass, np, pd,
-    S, smooth_s, steady_samples, style, sweep,
+    FLIGHT, PROPS, SWEEP, V, binned_median, chord, est_scale, glide_points, glide_states, go, level, make_subplots,
+    mass, np, pd, rescale_state, S, scale_of, smooth_s, steady_samples, style, sweep,
 ):
-    _samples = pd.concat([steady_samples(st, "glide", smooth=smooth_s.value).assign(log=n)
+    _samples = pd.concat([steady_samples(rescale_state(st, scale_of(n) / est_scale[n]), "glide",
+                                         smooth=smooth_s.value).assign(log=n)
                           for n, st in glide_states.items()], ignore_index=True)  # fmt: skip
     _gp = glide_points(_samples, mass, S, chord)
     _samples["cl"], _samples["cd"] = _gp.cl.to_numpy(), _gp.cd.to_numpy()
@@ -416,9 +515,10 @@ def _(
 
 @app.cell
 def _(
-    COLOURS, ENDS, KENYA, PROPS, DATA, NAMES, binned_median, compare, data_trace, go, glides, make_subplots, mass, mo,
-    models, np, pd, powered_check, powered_fit, style,
+    COLOURS, ENDS, KENYA, PROPS, DATA, NAMES, binned_median, compare, data_trace, go, glides, have_logs, make_subplots,
+    mass, mo, models, np, pd, powered_check, powered_fit, style,
 ):
+    mo.stop(not have_logs)
     _keys = ("predicted", "flight", "hybrid")
     _fig = make_subplots(rows=1, cols=3, shared_yaxes=True, horizontal_spacing=0.03,
                          subplot_titles=[NAMES[k] for k in _keys])  # fmt: skip
@@ -455,7 +555,8 @@ def _(
 
 
 @app.cell
-def _(CHECK_LOGS, FIT_LOGS, mo):
+def _(CHECK_LOGS, FIT_LOGS, have_logs, mo):
+    mo.stop(not have_logs)
     log_pick = mo.ui.dropdown(options=FIT_LOGS + CHECK_LOGS, value=CHECK_LOGS[0], label="Flight")
     mo.vstack([
         mo.md(r"""
@@ -478,10 +579,12 @@ def _(CHECK_LOGS, FIT_LOGS, mo):
 
 @app.cell
 def _(
-    ENDS, airborne, cumulative, log_pick, log_utc, mo, models, np, pd, replay, replay_environment, state_of,
+    ENDS, airborne, cumulative, est_scale, log_pick, log_utc, mo, models, np, pd, replay, replay_environment,
+    rescale_state, scale_of, state_of,
 ):
     with mo.status.spinner(f"Replaying {log_pick.value} through the models"):
         _state, _log = state_of(log_pick.value)
+        _state = rescale_state(_state, scale_of(log_pick.value) / est_scale[log_pick.value])
         _env = replay_environment(_state, log_utc(_log))
         flown = _state[airborne(_state)].reset_index(drop=True)
         reps = {k: replay(m, _state, _env) for k, m in models.items()}
