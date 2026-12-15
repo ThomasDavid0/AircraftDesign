@@ -134,15 +134,53 @@ def test_an_aircraft_file(tmp_path):
     assert ac.mission is not None and len(ac.mission.items) == 12
 
 
+def _synthetic_state(model, V, rho, T, seconds, sink=0.0, power=0.0, throttle=0.0, t0=0.0):
+    t = t0 + np.arange(0, seconds, 0.2)
+    return pd.DataFrame(dict(t=t, tas=V, rho=rho, temperature=T, alt=1000.0 - sink * (t - t0), vz=-sink, roll=0.0,
+                             power_prop=power, throttle=throttle))  # fmt: skip
+
+
+def test_bins_measure_drag_in_glides_and_efficiency_when_powered():
+    """A glide at the model's sink rate gives the polar's CD; level flight at
+    the model's power gives its CD and efficiency; 20 % more power reads as
+    20 % lower efficiency and more apparent drag."""
+    from acdesign.live.bins import performance_bins, recent, rolling
+
+    model = PerformanceModel.load(SITL / "sitl_plane_model.json")
+    V, rho, T = 20.0, 0.8, 262.0
+    sink = float(model.sink_rate(V, rho, T))
+    p_level = float(model.operate(V, rho, T)["power"])
+    state = pd.concat([_synthetic_state(model, V, rho, T, 60, sink=sink),
+                       _synthetic_state(model, V, rho, T, 120, power=p_level, throttle=50, t0=60),
+                       _synthetic_state(model, V, rho, T, 120, power=1.2 * p_level, throttle=55, t0=180)],
+                      ignore_index=True)  # fmt: skip
+    b = performance_bins(model, state)
+    assert set(b.kind) == {"glide", "powered"} and b.cl_in_range.all()
+    glide, level, more = b[b.kind == "glide"], b[(b.kind == "powered") & (b.t < 180)], b[b.t > 180]
+    assert (glide.cd / glide.cd_likely).to_numpy() == approx(1.0, abs=0.01)
+    assert glide.eta.isna().all()
+    assert (level.cd / level.cd_likely).to_numpy() == approx(1.0, abs=0.01)
+    assert (level.eta / level.eta_likely).to_numpy() == approx(1.0, abs=0.01)
+    assert (more.eta / more.eta_likely).to_numpy() == approx(1 / 1.2, abs=0.01)
+    assert (more.cd > 1.05 * more.cd_likely).all()
+    assert recent(b, 60)["eta"] == approx(1 / 1.2, abs=0.01) and np.isnan(recent(b, 60)["drag_glide"])
+    assert rolling(b, "eta", 60).dropna().iloc[-1] == approx(more.eta.iloc[-1], rel=0.01)
+
+
 def test_the_dashboard_builds(replayed, aircraft):
     pytest.importorskip("dash")
-    from acdesign.live.app import figures, make_app
+    from acdesign.live.app import best_card, figures, make_app, mission_card
 
     mon = LiveMonitor(replayed, aircraft)
-    mon.update()
+    lt = mon.update()
+    assert lt["bins"] is not None and len(lt["bins"]) > 5 and lt["soc_series"].mah.iloc[-1] > 0
     mon.predict()
     figs = figures(mon.latest)
-    assert set(figs) == {"map", "power", "residual", "height", "soc"} and len(figs["map"].data) >= 4
+    assert set(figs) == {"drag", "propulsion", "energy"}
+    assert figs["energy"].layout.meta["title"] and len(figs["drag"].data) >= 4
+    best = mon.latest["prediction"].best
+    assert "leg_item" in best and best["leg_distance"] > 0
+    assert len(best_card(mon.latest)) >= 3 and len(mission_card(mon.latest)) >= 3
     app = make_app(mon)
     assert app.layout is not None
 

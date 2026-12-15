@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: check the phase 3 results (acdesign-live on SITL and replayed logs); PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
+next: "User: try the simplified live dashboard (docs/live.md) on SITL or a replay; PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
 updated: 2026-12-15
 where: "branch mission-model; FlightData branch mavlink"
 ---
@@ -533,7 +533,8 @@ Built on branch `mission-model`, with the MAVLink part in FlightData (branch
   Dash): tiles for the state, the prediction table, best airspeeds, the model
   check and the airspeed calibration, and charts of the track with the
   mission and the predicted path, battery power against the model band, the
-  residual, height and state of charge flown and predicted. All scripts are
+  residual, height and state of charge flown and predicted. (Simplified on
+  2026-12-15: see the end of this section.) All scripts are
   served by the page itself (no internet); pure Python, so Windows as Linux;
   only listens. `--replay FILE --speed N` replays a log; `--record` keeps a
   tlog of what arrived; `--no-dash` prints instead. An aircraft is a small
@@ -609,6 +610,39 @@ Found on the way:
 - The prediction's cloud factor first went into the shared environment, so
   the next residual's "clear-sky" solar model had it, and on Kenya it swung
   between predictions; the prediction now has its own copy.
+
+**The dashboard simplified** (2026-12-15, at the user's request: Mission
+Planner is the ground station in the field, so the page leaves out what it
+shows, and fits one screen without scrolling). `docs/live.md` says how to run
+it. The page now has:
+
+- drag and propulsion against the model in 10 s bins against time
+  (`live.bins`): a glide bin (motor off throughout) measures CD from the
+  energy rate; a powered bin's CD is the propulsion model's thrust for the
+  measured power, less the energy rate; the propulsion efficiency is the
+  thrust power the polar's drag needs over the battery power. Each against
+  the model's ends at the bin's own CL, Reynolds number and thrust, with a
+  2-minute rolling median drawn through the bins. While powered the two are
+  one measurement (battery power) seen two ways; only glides separate them.
+  Scaling the propulsion check's drag by the glides was tried and dropped:
+  on Kenya the 14 glide bins gave 0.76 x the polar with an interquartile
+  range of 0.1-1.7 (short, gusty glides), and a freewheeling prop's glide
+  would not apply to powered flight anyway. On Kenya the powered bins scatter
+  0.7-1.6 x the model (interquartile) at 10 s, 1.0-1.3 at 60 s, so the median
+  is what to watch;
+- the best airspeed to the next waypoint (the existing least energy per
+  kilometre along the leg), with the distance and time to it, or the
+  endurance speed on a loiter;
+- the battery (state of charge, with the mAh drawn from the integrated net
+  current; predicted mAh from the predicted state of charge and the
+  capacity) and the height with the waypoints, flown and predicted, and the
+  battery at the end (likely, low-high, mAh in all, margin over the reserve,
+  point of no return).
+
+The map, the state tiles, the prediction table, the airspeed calibration card
+and the power and residual charts are gone; the alarms stay in the header.
+Checked on the SITL live log and on Kenya replayed at 10x in the browser at
+1366 x 768.
 
 Not in phase 3: reading the mission from the vehicle (the tool sends
 nothing: the mission comes from the .waypoints file, or from the telemetry

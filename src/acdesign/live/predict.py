@@ -243,11 +243,14 @@ def forward_prediction(
     # best airspeeds now
     e = env.at(t_env, est["alt"])
     courses = {"home": float(np.arctan2(-est["x"], -est["y"])) if est["distance"] > 50 else np.nan}
+    leg_info = {}
     if flying and i < len(legs) and hasattr(legs[i], "x") and not isinstance(legs[i], Land):
         courses["leg"] = float(np.arctan2(legs[i].x - est["x"], legs[i].y - est["y"]))
+        leg_info = dict(leg_item=int(legs[i].item), leg_kind=type(legs[i]).__name__,
+                        leg_distance=float(np.hypot(legs[i].x - est["x"], legs[i].y - est["y"])))  # fmt: skip
     best = best_airspeeds(model, float(e["rho"]), float(e["T"]), mass, est["wind_e"] if np.isfinite(est["wind_e"])
                           else 0.0, est["wind_n"] if np.isfinite(est["wind_n"]) else 0.0, courses,
-                          settings.airspeed_scale)  # fmt: skip
+                          settings.airspeed_scale) | leg_info  # fmt: skip
     lk = summary[summary.end == "likely"]
     if len(lk):
         r = lk.iloc[0]

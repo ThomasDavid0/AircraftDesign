@@ -11,6 +11,10 @@ puts its growing `Flight` through `flight_state` (as a log is) and works out:
 - the airspeed calibration on the flight so far (`calibration`, plan decision
   10): the wind-triangle scale and its warnings, once the aircraft has flown
   enough headings;
+- drag and propulsion against the model in 10 s bins (bins.py): the drag
+  coefficient (measured in glides, apparent when powered) and the overall
+  propulsion efficiency, each against the model's ends at the bin's
+  condition;
 - the model against the measurement (`residual`, decision 1): the measured
   load power over the model's likely at the same condition (airspeed,
   density, bank, climb), over the last minute, the last five minutes and the
@@ -58,6 +62,7 @@ from acdesign.mission.simulator import SimSettings
 from acdesign.mission.waypoints import Mission, MissionItem, read_waypoints
 from acdesign.performance.model import ENDS, PerformanceModel
 
+from .bins import performance_bins
 from .predict import Prediction, forward_prediction
 
 AIRSPEED_LIMITS = AirspeedLimits()
@@ -401,11 +406,15 @@ class LiveMonitor:
         if pred is not None and pred.alarms:
             alarms += pred.alarms
         net = state.energy_used.to_numpy() - np.nancumsum(state.power_solar.to_numpy()) * dt / 3600
-        soc_series = pd.DataFrame(dict(t=state.t, soc=soc_after(self.ac.battery, self.soc0, net)))
+        # charge drawn (mAh, solar in less load out), as the battery monitors count it
+        mah = np.nancumsum(np.nan_to_num(net_i)) * dt / 3.6
+        soc_series = pd.DataFrame(dict(t=state.t, soc=soc_after(self.ac.battery, self.soc0, net), mah=mah))
+        bins = performance_bins(self.ac.model, state, mask, self.ac.mass) if mask.sum() > 10 else None
         age = getattr(self.source, "last_message_age", 0.0)
         self.latest = dict(status="ok", estimate=est, calibration=cal, residual=res, replay=rep, state=state,
                            prediction=pred, alarms=alarms, home=home, mission=self.mission(), age=age,
-                           soc_series=soc_series, reserve=self.ac.battery.reserve,
+                           soc_series=soc_series, reserve=self.ac.battery.reserve, bins=bins,
+                           capacity=self.ac.battery.capacity,
                            errors=self.latest.get("errors", []), updated=time.time())  # fmt: skip
         return self.latest
 

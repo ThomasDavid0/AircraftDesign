@@ -5,12 +5,13 @@ local Dash dashboard. Read only: it never sends to the aircraft.
 
 Needs the `live` extra (Dash, with the mission and flight extras)."""
 
+from .bins import BinSettings, performance_bins
 from .monitor import Aircraft, LiveMonitor, ResidualLimits, calibration, estimate, residual
 from .predict import Prediction, best_airspeeds, find_leg, forward_prediction
 from .sources import TELEMETRY_COLUMNS, TELEMETRY_RATES, Replay, bin_telemetry, listen
 
 __all__ = [
-    "Aircraft", "LiveMonitor", "Prediction", "Replay", "ResidualLimits", "TELEMETRY_COLUMNS", "TELEMETRY_RATES",
+    "Aircraft", "BinSettings", "LiveMonitor", "Prediction", "Replay", "ResidualLimits", "TELEMETRY_COLUMNS", "TELEMETRY_RATES",
     "best_airspeeds", "bin_telemetry", "calibration", "estimate", "find_leg", "forward_prediction", "listen",
-    "residual",
+    "performance_bins", "residual",
 ]  # fmt: skip
