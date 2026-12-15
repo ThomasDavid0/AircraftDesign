@@ -24,6 +24,7 @@ def _():
     from mace0_replay import state_of
 
     from acdesign.atmosphere import ISA_RHO0
+    from acdesign.flightlog import steady_samples
     from acdesign.mission.battery import Battery
     from acdesign.mission.environment import MissionEnvironment, Site
     from acdesign.mission.replay import airborne, log_utc, replay, replay_environment
@@ -35,6 +36,12 @@ def _():
     SWEEP, PRED, FLIGHT, HYBRID, DATA, KENYA, SUN, GREY = (
         "#222222", "#1f6fb4", "#e07b39", "#3a9d5d", "#7b4fc9", "#c0392b", "#d4a017", "#8c8c8c",
     )  # fmt: skip
+    FOLDED, FREE = DATA, "#a0522d"
+    # The props folded in the glides only on the last glide flight (September, ESC brake set); they
+    # freewheeled on every other flight, which adds drag (docs/mace0_flight_test_review.md)
+    PROPS = {"mace_02_glides_crash.bin": "folded", "mace_02_glides.bin": "freewheeling",
+             "mace_02_thrust.bin": "freewheeling", "kenya_1.BIN": "freewheeling"}  # fmt: skip
+    GLIDE_LOGS = ["mace_02_glides_crash.bin", "mace_02_glides.bin"]
     NAMES = {"predicted": "Predicted model", "flight": "Flight model", "hybrid": "Hybrid model"}
     COLOURS = {"predicted": PRED, "flight": FLIGHT, "hybrid": HYBRID}
 
@@ -82,7 +89,7 @@ def _():
         return np.r_[0.0, np.cumsum((y[1:] + y[:-1]) / 2 * np.diff(np.asarray(t, float)))]
 
     return (
-        Battery, CHECK_LOGS, COLOURS, DATA, ENDS, FIT_LOGS, FLIGHT, GREY, Goto, HYBRID, ISA_RHO0, KENYA, LOGS,
+        Battery, CHECK_LOGS, COLOURS, DATA, FOLDED, FREE, GLIDE_LOGS, PROPS, steady_samples, ENDS, FIT_LOGS, FLIGHT, GREY, Goto, HYBRID, ISA_RHO0, KENYA, LOGS,
         Loiter, MissionEnvironment, NAMES, OUT, PRED, Pattern, PerformanceModel, SOLAR, SUN, SWEEP, SetSpeed,
         SimSettings, Simulator, Site, Takeoff, airborne, band, binned_median, compare, cumulative, data_trace,
         glide_points, go, log_utc, log_windows, make_subplots, mo, np, pd, predicted_model, replay,
@@ -190,27 +197,38 @@ def _(mo):
 
     Everything at sea-level ISA, against equivalent airspeed (EAS). CL and CD depend on
     EAS, not on the density, so the glides from any log sit on the same axes. The
-    shaded bands are each model's low-high range; the flight data points are the
-    individual glide windows, and the markers with bars the median and quartiles in
-    1 m/s bins.
+    shaded bands are each model's low-high range.
 
-    The hybrid model's polar *is* the predicted model's, so the two share one curve.
+    **Props.** Only the last glide flight, `mace_02_glides_crash` (September, ESC brake
+    set), had the props folded. In `mace_02_glides` (August) and in every other flight
+    they freewheeled in the glides, which adds drag (about 0.006-0.007 in CD,
+    `docs/mace0_flight_test_review.md`). So the glides are shown apart: **folded** is
+    the airframe the polar should describe, **freewheeling** has the props' drag on top.
     The `kenya_1` glides are left out: they scatter from 0.1x to 1.9x the model
     (vertical air motion) and were never usable.
+
+    **What the points are.** A glide is not averaged as a whole. `steady_windows` cuts
+    each glide into 8 s windows (after 2 s to settle; wings within 15° of level; a window
+    whose airspeed varies by more than 1 m/s rms is dropped), and each window gives one
+    point: its mean airspeed, and its drag from the energy rate, the slope of a
+    straight-line fit of height and of airspeed over the 8 s. A long glide gives several
+    points, at different airspeeds if the airspeed drifts. The small dots are the
+    windows; the big markers are the median of the windows in each 1 m/s bin of EAS, the
+    bars their quartiles. The windows are what the flight model is fitted to.
+
+    The hybrid model's polar *is* the predicted model's, so the two share one curve.
     """)
     return
 
 
 @app.cell
 def _(
-    COLOURS, DATA, ENDS, ISA_RHO0, NAMES, SWEEP, band, binned_median, chord, data_trace, glides, glide_points, go,
-    make_subplots, mass, models, np, S, style, sweep,
+    COLOURS, ENDS, FOLDED, FREE, ISA_RHO0, NAMES, PROPS, SWEEP, band, binned_median, chord, data_trace, glides,
+    glide_points, go, make_subplots, mass, models, np, S, style, sweep,
 ):
     V = np.arange(9.0, 24.01, 0.25)
     level = {k: {e: m.operate(V, ISA_RHO0, end=e) for e in ENDS} for k, m in models.items()}
     _s = sweep[sweep.cd.notna()]
-    _gp = glide_points(glides, mass, S, chord)
-    _ld = _gp.cl / _gp.cd
 
     _fig = make_subplots(rows=1, cols=2, horizontal_spacing=0.1,
                          subplot_titles=("L/D against equivalent airspeed", "Drag polar: CD against CL"))  # fmt: skip
@@ -218,25 +236,127 @@ def _(
     band(_fig, _s.cl, _s.cd, _s.cd_low, _s.cd_high, SWEEP, "Prediction (AVL + build-up)", 1, 2, legend=False)
     for _k in ("predicted", "flight"):
         _l = level[_k]
-        _name = "Predicted model (= hybrid polar)" if _k == "predicted" else NAMES[_k]
+        _name = "Predicted model (= hybrid polar)" if _k == "predicted" else NAMES[_k] + " (fitted to both)"
         _ld_m = {e: _l[e]["cl"] / _l[e]["cd"] for e in ENDS}
         band(_fig, V, _ld_m["likely"], _ld_m["high"], _ld_m["low"], COLOURS[_k], _name, 1, 1, dash="dash")
         band(_fig, _l["likely"]["cl"], _l["likely"]["cd"], _l["low"]["cd"], _l["high"]["cd"], COLOURS[_k], _name,
              1, 2, dash="dash", legend=False)  # fmt: skip
-    _fig.add_trace(go.Scatter(x=glides.eas, y=_ld, mode="markers", name="Glide windows (UK logs)",
-                              marker=dict(size=4, color=DATA, opacity=0.3)), row=1, col=1)  # fmt: skip
-    _fig.add_trace(data_trace(binned_median(glides.eas, _ld, np.arange(8.5, 25, 1.0)), "Glides, binned", DATA),
-                   row=1, col=1)  # fmt: skip
-    _fig.add_trace(go.Scatter(x=_gp.cl, y=_gp.cd, mode="markers", showlegend=False,
-                              marker=dict(size=4, color=DATA, opacity=0.3)), row=1, col=2)  # fmt: skip
-    _fig.add_trace(data_trace(binned_median(_gp.cl, _gp.cd, np.arange(0.1, 0.9, 0.05)), "", DATA, showlegend=False),
-                   row=1, col=2)  # fmt: skip
+    _props = glides.log.map(PROPS).fillna("freewheeling")
+    for _p, _c, _sym in (("folded", FOLDED, "circle"), ("freewheeling", FREE, "square")):
+        _g = glides[_props == _p]
+        _gp = glide_points(_g, mass, S, chord)
+        _ld = _gp.cl / _gp.cd
+        _name = f"Glides, props {_p} ({len(_g)} windows)"
+        _fig.add_trace(go.Scatter(x=_g.eas, y=_ld, mode="markers", name=_name, legendgroup=_name,
+                                  marker=dict(size=4, color=_c, opacity=0.35, symbol=_sym)), row=1, col=1)  # fmt: skip
+        _fig.add_trace(data_trace(binned_median(_g.eas, _ld, np.arange(8.5, 25, 1.0)), f"props {_p}, binned", _c,
+                                  _sym), row=1, col=1)  # fmt: skip
+        _fig.add_trace(go.Scatter(x=_gp.cl, y=_gp.cd, mode="markers", showlegend=False, legendgroup=_name,
+                                  marker=dict(size=4, color=_c, opacity=0.35, symbol=_sym)), row=1, col=2)  # fmt: skip
+        _fig.add_trace(data_trace(binned_median(_gp.cl, _gp.cd, np.arange(0.1, 0.9, 0.05)), "", _c, _sym,
+                                  showlegend=False), row=1, col=2)  # fmt: skip
     _fig.update_xaxes(title="EAS (m/s)", range=[8.5, 24.5], row=1, col=1)
     _fig.update_yaxes(title="L/D", range=[0, 25], row=1, col=1)
     _fig.update_xaxes(title="CL", range=[0.05, 0.9], row=1, col=2)
     _fig.update_yaxes(title="CD", range=[0, 0.08], row=1, col=2)
-    style(_fig, height=500)
+    style(_fig, "Glide windows (8 s each)", height=540)
     return V, level
+
+
+@app.cell
+def _(mo):
+    smooth_s = mo.ui.slider(1.0, 8.0, step=0.5, value=3.0, show_value=True,
+                            label="Length of the fit for the climb rate and dV/dt (s)")  # fmt: skip
+    mo.vstack([
+        mo.md(r"""
+    ### Every sample instead of windows
+
+    The same glides, a point at every 10 Hz sample instead of one per window. The drag
+    still needs the energy rate, a derivative of height and airspeed, so each sample's
+    climb rate and dV/dt are the slopes of a straight-line fit over a few seconds centred
+    on it (the slider; shorter is noisier). The airspeed rule of the windows is dropped:
+    the airspeed can change through a glide, as dV/dt is taken out sample by sample.
+
+    The colour is the share of each airspeed (or CL) column's samples in each cell, so a
+    column shows the spread of L/D at that airspeed whatever the time spent there; the
+    white markers are the column medians. Columns with under 5 s of samples are blank.
+    Neighbouring samples share most of their fit, so the spread is real but the samples
+    are not independent: there is no more information here than in the windows, only less
+    averaging.
+    """),
+        smooth_s,
+    ])  # fmt: skip
+    return (smooth_s,)
+
+
+@app.cell
+def _(GLIDE_LOGS, mo, state_of):
+    with mo.status.spinner("Reading the glide logs"):
+        glide_states = {n: state_of(n)[0] for n in GLIDE_LOGS}
+    return (glide_states,)
+
+
+@app.cell
+def _(
+    FLIGHT, PROPS, SWEEP, V, binned_median, chord, glide_points, glide_states, go, level, make_subplots, mass, np, pd,
+    S, smooth_s, steady_samples, style, sweep,
+):
+    _samples = pd.concat([steady_samples(st, "glide", smooth=smooth_s.value).assign(log=n)
+                          for n, st in glide_states.items()], ignore_index=True)  # fmt: skip
+    _gp = glide_points(_samples, mass, S, chord)
+    _samples["cl"], _samples["cd"] = _gp.cl.to_numpy(), _gp.cd.to_numpy()
+    _samples["ld"] = _samples.cl / _samples.cd
+    _samples["props"] = _samples.log.map(PROPS)
+    _rate = 10.0  # Hz
+
+    def _centres(e):
+        return (e[1:] + e[:-1]) / 2
+
+    def _heat(x, y, xe, ye):
+        h, _, _ = np.histogram2d(x, y, [xe, ye])
+        h = h.T
+        n = h.sum(axis=0, keepdims=True)
+        z = np.where(n >= 5 * _rate, h / np.where(n > 0, n, 1), np.nan)
+        return go.Heatmap(x=_centres(xe), y=_centres(ye), z=z, coloraxis="coloraxis",
+                          hovertemplate="%{x:.2f}, %{y:.3f}: %{z:.1%} of the column<extra></extra>")  # fmt: skip
+
+    _order = ("folded", "freewheeling")
+    _titles = []
+    for _p in _order:
+        _n = int((_samples.props == _p).sum())
+        _titles.append(f"Props {_p}: {_n / _rate / 60:.1f} min of samples")
+    _fig = make_subplots(rows=2, cols=2, horizontal_spacing=0.08, vertical_spacing=0.14,
+                         subplot_titles=_titles + ["", ""])  # fmt: skip
+    _s = sweep[sweep.cd.notna()]
+    _ve, _lde = np.arange(8.5, 24.6, 0.5), np.arange(0, 30.1, 0.75)
+    _cle, _cde = np.arange(0.05, 0.91, 0.025), np.arange(0, 0.0801, 0.002)
+    for _j, _p in enumerate(_order, start=1):
+        _d = _samples[_samples.props == _p]
+        _fig.add_trace(_heat(_d.eas, _d.ld, _ve, _lde), row=1, col=_j)
+        _fig.add_trace(_heat(_d.cl, _d.cd, _cle, _cde), row=2, col=_j)
+        for _row, _x, _y, _e in ((1, _d.eas, _d.ld, _ve), (2, _d.cl, _d.cd, _cle)):
+            _b = binned_median(_x, _y, _e)
+            _b = _b[_b.n >= 5 * _rate]
+            _fig.add_trace(go.Scatter(x=_b.x, y=_b.y, mode="markers", name="Column median", showlegend=_j == 1 and _row == 1,
+                                      marker=dict(size=7, color="white", line=dict(color="black", width=1))),
+                           row=_row, col=_j)  # fmt: skip
+        _first = _j == 1
+        _fig.add_trace(go.Scatter(x=_s.u, y=_s.cl / _s.cd, mode="lines", name="Prediction", showlegend=_first,
+                                  line=dict(color=SWEEP, width=2)), row=1, col=_j)  # fmt: skip
+        _fig.add_trace(go.Scatter(x=_s.cl, y=_s.cd, mode="lines", showlegend=False, line=dict(color=SWEEP, width=2)),
+                       row=2, col=_j)  # fmt: skip
+        _f = level["flight"]["likely"]
+        _fig.add_trace(go.Scatter(x=V, y=_f["cl"] / _f["cd"], mode="lines", name="Flight model", showlegend=_first,
+                                  line=dict(color=FLIGHT, width=2, dash="dash")), row=1, col=_j)  # fmt: skip
+        _fig.add_trace(go.Scatter(x=_f["cl"], y=_f["cd"], mode="lines", showlegend=False,
+                                  line=dict(color=FLIGHT, width=2, dash="dash")), row=2, col=_j)  # fmt: skip
+        _fig.update_xaxes(title="EAS (m/s)", range=[8.5, 24.5], row=1, col=_j)
+        _fig.update_yaxes(title="L/D" if _first else None, range=[0, 30], row=1, col=_j)
+        _fig.update_xaxes(title="CL", range=[0.05, 0.9], row=2, col=_j)
+        _fig.update_yaxes(title="CD" if _first else None, range=[0, 0.08], row=2, col=_j)
+    _fig.update_layout(coloraxis=dict(colorscale="Blues", cmin=0, colorbar=dict(title="share", tickformat=".0%", len=0.8)))
+    style(_fig, f"Every glide sample, energy rate from a {smooth_s.value:g} s fit", height=860)
+    return
 
 
 @app.cell

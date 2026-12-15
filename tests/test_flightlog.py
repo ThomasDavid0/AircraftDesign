@@ -3,7 +3,7 @@ import pandas as pd
 from pytest import approx
 
 from acdesign.atmosphere import ISA_RHO0, Atmosphere, isa_temperature, pressure_altitude
-from acdesign.flightlog import WindowRules, estimate_airspeed_scale, steady_windows
+from acdesign.flightlog import WindowRules, estimate_airspeed_scale, steady_samples, steady_windows
 
 G = 9.80665
 
@@ -47,6 +47,18 @@ def test_steady_windows_skip_turns_and_unsteady_speed():
     assert len(g) == 4  # 2-20 s and 42-60 s after settling: two 8 s windows in each
     assert len(steady_windows(s, "powered")) == 0
 
+
+
+def test_steady_samples_give_the_energy_rate_at_every_sample():
+    s = state()
+    s.loc[s.t < 60, "tas"] = 15 + 0.1 * s.t[s.t < 60]  # speeding up 0.1 m/s^2 in the glide
+    g = steady_samples(s, "glide", WindowRules(settle=2), smooth=3.0)
+    # 60 s less 2 s settling, less 1.5 s of fit half-width at each end, at 10 Hz
+    assert len(g) == approx(10 * (60 - 2 - 3), abs=2)
+    assert g.climb.to_numpy() == approx(-0.8)
+    assert g.dVdt.to_numpy() == approx(0.1)
+    assert g.edot.to_numpy() == approx(-0.8 * G + g.tas.to_numpy() * 0.1)
+    assert steady_samples(s, "glide", smooth=100.0).empty  # no run is long enough
 
 def test_airspeed_scale_from_the_wind_triangle():
     rng = np.random.default_rng(0)

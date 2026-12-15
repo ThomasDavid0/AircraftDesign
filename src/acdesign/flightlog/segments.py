@@ -48,11 +48,10 @@ def _slope(t: np.ndarray, y: np.ndarray) -> float:
     return float(np.polyfit(t - t.mean(), y, 1)[0])
 
 
-def steady_windows(state: pd.DataFrame, kind: str, rules: WindowRules = WindowRules()) -> pd.DataFrame:
-    """The steady windows of one kind, "glide" or "powered", one row each."""
+def _steady(s: pd.DataFrame, kind: str, rules: WindowRules) -> tuple[np.ndarray, float]:
+    """The samples that meet the rules for `kind` (before settling), and the sample interval."""
     if kind not in ("glide", "powered"):
         raise ValueError(f"kind must be glide or powered, not {kind}")
-    s = state.reset_index(drop=True)
     dt = float(np.median(np.diff(s.t)))
     ok = (s.roll.abs() < rules.max_roll) & (s.tas > rules.min_tas) & s[["tas", "alt", "rho"]].notna().all(axis=1)
     if kind == "glide":
@@ -62,6 +61,13 @@ def steady_windows(state: pd.DataFrame, kind: str, rules: WindowRules = WindowRu
     ok = ok.to_numpy().copy()  # pandas 3 hands out a read-only view
     # a gap in time also breaks a run
     ok[1:] &= np.diff(s.t) < 1.5 * dt
+    return ok, dt
+
+
+def steady_windows(state: pd.DataFrame, kind: str, rules: WindowRules = WindowRules()) -> pd.DataFrame:
+    """The steady windows of one kind, "glide" or "powered", one row each."""
+    s = state.reset_index(drop=True)
+    ok, dt = _steady(s, kind, rules)
 
     n_settle = int(round(rules.settle / dt))
     n_win = int(round(rules.window / dt))
@@ -102,3 +108,54 @@ def steady_windows(state: pd.DataFrame, kind: str, rules: WindowRules = WindowRu
                 row["wind"] = float(np.hypot(w.wind_n.mean(), w.wind_e.mean()))
             rows.append(row)
     return pd.DataFrame(rows)
+
+
+def steady_samples(
+    state: pd.DataFrame, kind: str, rules: WindowRules = WindowRules(), smooth: float = 3.0
+) -> pd.DataFrame:
+    """Every sample of the steady runs of one kind, with the same columns as
+    steady_windows (t0 = t1 = the sample's time), for looking at the spread
+    rather than for fitting.
+
+    The climb rate and dV/dt are the slopes of a straight-line fit of height
+    and true airspeed over `smooth` seconds centred on each sample (a
+    Savitzky-Golay filter of order 1), within each run, so the energy rate is
+    as noisy as `smooth` allows. Runs shorter than `smooth` are dropped, and so
+    are the first `rules.settle` seconds of each run and the half-width of the
+    fit at each end. Neighbouring samples share most of their fit, so they are
+    not independent points. The airspeed steadiness rule of the windows
+    (max_tas_std) does not apply: here dV/dt is taken out sample by sample.
+    """
+    from scipy.signal import savgol_filter
+
+    s = state.reset_index(drop=True)
+    ok, dt = _steady(s, kind, rules)
+    n_settle = int(round(rules.settle / dt))
+    n = max(int(round(smooth / dt)) // 2 * 2 + 1, 3)  # odd, at least 3
+    half = n // 2
+    parts = []
+    for i0, i1 in _runs(ok):
+        i0 += n_settle
+        if i1 - i0 < n:
+            continue
+        w = s.iloc[i0:i1]
+        climb = savgol_filter(w.alt.to_numpy(float), n, 1, deriv=1, delta=dt)
+        dVdt = savgol_filter(w.tas.to_numpy(float), n, 1, deriv=1, delta=dt)
+        V = savgol_filter(w.tas.to_numpy(float), n, 1)
+        part = pd.DataFrame(
+            dict(
+                kind=kind, t0=w.t, t1=w.t, tas=V, eas=w.eas, rho=w.rho, mu=w.mu, alt=w.alt, roll=w.roll.abs(),
+                load_factor=1 / np.cos(w.roll), climb=climb, dVdt=dVdt, edot=G * climb + V * dVdt,
+                throttle=w.throttle, power_prop=w.power_prop, power_solar=w.power_solar,
+            )
+        ).iloc[half : len(w) - half]  # fmt: skip
+        if "airspeed_scale" in w:
+            part["airspeed_scale"] = w.airspeed_scale.iloc[half : len(w) - half].to_numpy()
+        parts.append(part)
+    if not parts:
+        return pd.DataFrame(columns=_SAMPLE_COLUMNS)
+    return pd.concat(parts, ignore_index=True)
+
+
+_SAMPLE_COLUMNS = ["kind", "t0", "t1", "tas", "eas", "rho", "mu", "alt", "roll", "load_factor", "climb", "dVdt",
+                   "edot", "throttle", "power_prop", "power_solar"]  # fmt: skip

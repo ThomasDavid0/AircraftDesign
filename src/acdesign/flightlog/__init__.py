@@ -9,7 +9,7 @@ from .calibration import (
     check_airspeed_calibration,
 )
 from .reader import EXTRA_COLUMNS, EXTRA_TYPES, FlightLog
-from .segments import WindowRules, steady_windows
+from .segments import WindowRules, steady_samples, steady_windows
 from .state import LogSetup, estimate_airspeed_scale, flight_state
 
 __all__ = [
@@ -24,5 +24,6 @@ __all__ = [
     "WindowRules",
     "estimate_airspeed_scale",
     "flight_state",
+    "steady_samples",
     "steady_windows",
 ]

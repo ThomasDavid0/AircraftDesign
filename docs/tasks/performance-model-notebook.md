@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: look over the notebook (marimo run examples/solar_plane/mace0/performance_model_m.py)"
+next: "User: look over the notebook (marimo run examples/solar_plane/mace0/performance_model_m.py); decide whether the flight model's polar is refitted to the folded-prop glides only"
 updated: 2026-12-15
 where: "branch mission-model"
 ---
@@ -13,7 +13,10 @@ shows how the performance work fits together, on MACE0:
 
 1. L/D against EAS and the drag polar: the prediction (AVL and the drag
    build-up sweep), the predicted model (which is also the hybrid's polar), the
-   flight model and the glide windows.
+   flight model and the glide windows, split by prop state; then every glide
+   sample as a heatmap (`flightlog.steady_samples`: the climb rate and dV/dt
+   from a straight-line fit over a few seconds about each sample, the length
+   on a slider).
 2. Battery power against EAS in level flight at sea level: the prediction, the
    predicted, flight and hybrid models and the powered windows (brought to
    level flight with the flight model, and to sea level with sqrt(rho/rho0)),
@@ -40,3 +43,20 @@ likely: the clear-sky solar model gives more than the cells delivered on that
 flight, as in the phase 2 replay. The mission with the hybrid model at 10:00
 needs 365 Wh of load with 355 Wh of sun; without sun the assumed pack runs out
 after about 47 minutes.
+
+## Props in the glides (2026-12-15)
+
+Only the last glide flight, `mace_02_glides_crash` (September, ESC brake set),
+had the props folded; on every other flight they freewheeled in the glides
+(the user, 2026-12-15; docs/mace0_flight_test_review.md). The notebook now
+shows the glides apart. Folded, the median L/D sits on or above the
+prediction at 11-17 m/s; freewheeling, below it.
+
+The flight model (`mace0_model.py`, phase 1 of the mission model) fits its
+polar to all the glide windows: 108 freewheeling (`mace_02_glides`, and one
+in `mace_02_thrust`) and 67 folded. So its polar carries part of the
+freewheeling props' drag, and its propulsion fit, whose thrust comes from that
+polar, makes up for it. The hybrid model takes the predicted polar and is not
+affected. Open: refit the flight model's polar to the folded glides only (and
+keep the freewheeling drag as a separate item for motor-off phases with the
+brake off).
