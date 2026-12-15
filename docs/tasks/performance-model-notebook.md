@@ -13,8 +13,8 @@ shows how the performance work fits together, on MACE0:
 
 1. L/D against EAS and the drag polar: the prediction (AVL and the drag
    build-up sweep), the predicted model (which is also the hybrid's polar), the
-   flight model and the glide windows, split by prop state; then every glide
-   sample as a heatmap (`flightlog.steady_samples`: the climb rate and dV/dt
+   flight model and the folded-prop glide windows (the freewheeling glides are
+   left out, 2026-12-15); then every folded-prop glide sample as a heatmap (`flightlog.steady_samples`: the climb rate and dV/dt
    from a straight-line fit over a few seconds about each sample, the length
    on a slider).
    The airspeed scale is a choice at the top: each log's wind-triangle
@@ -52,8 +52,9 @@ after about 47 minutes.
 Only the last glide flight, `mace_02_glides_crash` (September, ESC brake set),
 had the props folded; on every other flight they freewheeled in the glides
 (the user, 2026-12-15; docs/mace0_flight_test_review.md). The notebook now
-shows the glides apart. Folded, the median L/D sits on or above the
-prediction at 11-17 m/s; freewheeling, below it.
+showed the glides apart (folded: median L/D on or above the prediction at
+11-17 m/s; freewheeling: below it); at the user's request it now shows only
+the folded ones.
 
 The flight model (`mace0_model.py`, phase 1 of the mission model) fits its
 polar to all the glide windows: 108 freewheeling (`mace_02_glides`, and one
