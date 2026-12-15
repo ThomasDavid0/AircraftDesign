@@ -306,6 +306,36 @@ of the hybrid (phases 2-5, the February plan, the live tool) moves.
   of the scale (0.83 at 1.066). Without the scale, the drag review found the
   September glides 0.001-0.002 above the model.
 
+**The airspeed scale, checked (2026-12-15).** From the user: the glides were
+flown in alternating directions, so most airspeeds have a mirrored repeat;
+the downwind legs were shorter (to stay in the airspace) and all started from
+the same height, so the downwind glides are higher on average; the wind will
+have varied with height and time; and the airspeed was calibrated before
+these tests (ARSPD_RATIO 2.2216 in all three UK logs, ARSPD_AUTOCAL 0), so a
+scale of 1 is expected. A scratch refit of the wind triangle with other wind
+models (all straight flight, then glides only):
+
+- wind constant per 60, 120 or 300 s, with or without a linear gradient with
+  height: September 1.062-1.083, August 1.040-1.057. September's fitted
+  gradient is 3.5 m/s per 100 m (August 0.4-1.0), and it lowers the rms
+  residual but moves the scale by under 0.3%. So the downwind glides being
+  higher does not explain the scale.
+- a zero offset in the differential pressure instead of a ratio fits no
+  better (fitted offsets -3.4 to +1.0 Pa; the boot offsets in the logs are
+  -0.3 to -1.9 Pa), and the scale fitted in airspeed bands is about the same
+  from 8 to 25 m/s (September 1.04-1.07, August 1.03-1.06, thrust 1.03-1.04).
+  The error behaves as a ratio, not as a sensor zero.
+
+So the wind triangle reads the airspeed 3-7% low, differently on each day,
+and the cause is open: the probe's position (upwash, static source, the
+propwash under power), a change to the probe or tubes after the calibration,
+or a ratio error the wind triangle cannot see through (a heading bias).
+A gradient of 3.5 m/s per 100 m also matters for the glide drag: through a
+shear, the energy against the air changes by m V dW/dt, about +-5% of the
+drag power at 1 m/s sink, of opposite sign upwind and downwind. Mirrored
+pairs cancel it only if each direction counts equally, and the shorter
+downwind legs give fewer windows.
+
 ## Phase 2 results (2026-12-14)
 
 Built on branch `mission-model`, in `acdesign.mission` (with the `mission`
