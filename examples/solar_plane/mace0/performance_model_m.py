@@ -358,6 +358,103 @@ def _(
 
 @app.cell
 def _(mo):
+    mo.md(r"""
+    ### The same glides by three ways of getting the drag
+
+    The windows above take CD from the **energy rate** (height and airspeed, no angle of
+    attack). `mace0_flight_comparison_m.py` takes it from the **accelerometers**: with the
+    motor off the aerodynamic force is m times the specific force, rotated into wind axes
+    with an angle of attack from the **vane** or from the **kinematics** (EKF velocity less
+    EKF wind). The three do not agree even at one airspeed scale, and the comparison
+    notebook's "agrees with the prediction" is the vane result, at CL 0.15-0.40. Here they
+    share the airspeed scale chosen above (set it to 1 to see the comparison notebook's
+    case), the prediction and the flight model, September's folded-prop glides throughout.
+
+    - **Energy windows**: the 8 s windows of section 1.
+    - **Energy, every sample**: the same energy balance (`sink_coefficients`) on the
+      10 Hz samples, CL taken as the weight over qS. Rising or sinking air goes straight
+      into it, so it is noisy where the sink rate is small (slow flight).
+    - **Accelerometer + vane** and **accelerometer + kinematic α**: `glide_coefficients`.
+
+    The windows are mostly slow flight, so a ratio summed over all of them is mostly a
+    CL > 0.4 result; the table splits cruise from slow.
+    """)
+    return
+
+
+@app.cell
+def _(
+    DATA, FLIGHT, FOLDED_GLIDE_LOGS, GREY, HYBRID, ISA_RHO0, KENYA, S, SWEEP, binned_median, chord, folded_glides,
+    glide_points, go, have_logs, level, make_subplots, mass, mo, np, pd, scale_of, style,
+):
+    mo.stop(not have_logs)
+    import flight_measurements as _fm
+
+    mo.stop(bool(_fm.missing_files()),
+            mo.md(f"The extracted flight samples are not in {_fm.data_dir()} (missing "
+                  f"{', '.join(_fm.missing_files())}): the comparison of drag methods is skipped."))  # fmt: skip
+    _gs = _fm.load()["glides"]
+    _gs = _gs[_gs.flight == "Sep"].reset_index(drop=True)
+    _cal = _fm.Calibration(mass=mass, rho=ISA_RHO0, pitot_scale=scale_of(FOLDED_GLIDE_LOGS[0]))
+    _gw = glide_points(folded_glides, mass, S, chord)
+    _sink = _fm.sink_coefficients(_gs, S, _cal)
+    _vane = _fm.glide_coefficients(_gs, S, "vane", _cal)
+    _kin = _fm.glide_coefficients(_gs, S, "kinematic", _cal)
+    methods = {
+        "Energy, 8 s windows": (_gw.cl, _gw.cd, DATA, "circle"),
+        "Energy, every sample": (_sink.CL, _sink.CD, GREY, "square"),
+        "Accelerometer + vane α": (_vane.CL, _vane.CD, KENYA, "diamond"),
+        "Accelerometer + kinematic α": (_kin.CL, _kin.CD, HYBRID, "triangle-up"),
+    }
+    _pk = level["predicted"]["likely"]
+    _order = np.argsort(_pk["cl"])
+    _pcl, _pcd = np.asarray(_pk["cl"])[_order], np.asarray(_pk["cd"])[_order]
+    _fk = level["flight"]["likely"]
+    _fo = np.argsort(_fk["cl"])
+    _fcl, _fcd = np.asarray(_fk["cl"])[_fo], np.asarray(_fk["cd"])[_fo]
+
+    def _pred(cl):
+        return np.interp(cl, _pcl, _pcd, left=np.nan, right=np.nan)
+
+    _edges = np.arange(0.1, 0.801, 0.1)
+    _fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.68, 0.32], vertical_spacing=0.05)
+    _fig.add_trace(go.Scatter(x=_pcl, y=_pcd, mode="lines", name="Predicted model (= hybrid polar)",
+                              line=dict(color=SWEEP, width=2.5)), row=1, col=1)  # fmt: skip
+    _fig.add_trace(go.Scatter(x=_fcl, y=_fcd, mode="lines", name="Flight model (energy windows)",
+                              line=dict(color=FLIGHT, width=2.5, dash="dash")), row=1, col=1)  # fmt: skip
+    _rows = []
+    for _name, (_cl, _cd, _c, _sym) in methods.items():
+        _cl, _cd = np.asarray(_cl, float), np.asarray(_cd, float)
+        _ok = np.isfinite(_cl) & np.isfinite(_cd) & (_cl > 0.1) & (_cl < 0.8)
+        _cl, _cd = _cl[_ok], _cd[_ok]
+        _b = binned_median(_cl, _cd, _edges)
+        _fig.add_trace(go.Scatter(x=_b.x, y=_b.y, mode="lines+markers", name=_name,
+                                  error_y=dict(type="data", symmetric=False, array=_b.q75 - _b.y,
+                                               arrayminus=_b.y - _b.q25, color=_c, thickness=1),
+                                  line=dict(color=_c, width=1.5),
+                                  marker=dict(size=9, color=_c, symbol=_sym, line=dict(color="white", width=1))),
+                       row=1, col=1)  # fmt: skip
+        _fig.add_trace(go.Scatter(x=_b.x, y=_b.y - _pred(_b.x), mode="lines+markers", showlegend=False,
+                                  line=dict(color=_c, width=1.5), marker=dict(size=8, color=_c, symbol=_sym)),
+                       row=2, col=1)  # fmt: skip
+        _row = dict(method=_name, n=len(_cl))
+        for _label, _lo, _hi in (("cruise, CL 0.15-0.40", 0.15, 0.40), ("slow, CL 0.40-0.65", 0.40, 0.65)):
+            _m = (_cl >= _lo) & (_cl < _hi) & np.isfinite(_pred(_cl))
+            _row[f"{_label}: median dCD"] = round(float(np.median(_cd[_m] - _pred(_cl[_m]))), 4) if _m.any() else None
+            _row[f"{_label}: measured/predicted"] = round(float(_cd[_m].sum() / _pred(_cl[_m]).sum()), 2) if _m.any() else None
+        _rows.append(_row)
+    _fig.add_hline(y=0, line=dict(color=SWEEP, width=1), row=2, col=1)
+    _fig.update_yaxes(title="CD", range=[0, 0.06], row=1, col=1)
+    _fig.update_yaxes(title="CD less predicted", range=[-0.015, 0.02], row=2, col=1)
+    _fig.update_xaxes(title="CL", range=[0.05, 0.8], row=2, col=1)
+    style(_fig, f"September folded-prop glides, drag by method (airspeed scale {scale_of(FOLDED_GLIDE_LOGS[0]):.3f}; "
+          "medians per 0.1 CL, bars the quartiles)", height=640)  # fmt: skip
+    mo.vstack([_fig, mo.md("**Measured against the predicted polar**, by CL range:"), pd.DataFrame(_rows)])
+    return
+
+
+@app.cell
+def _(mo):
     smooth_s = mo.ui.slider(1.0, 8.0, step=0.5, value=3.0, show_value=True,
                             label="Length of the fit for the climb rate and dV/dt (s)")  # fmt: skip
     mo.vstack([
