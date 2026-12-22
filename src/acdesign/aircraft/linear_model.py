@@ -128,7 +128,7 @@ class LinearAVLModel:
         converged = np.array(
             [
                 abs(t["CLtot"] - cl) <= 1e-3 * max(abs(cl), 1e-1)
-                and (aircraft.pitch_control is None or abs(t["Cmtot"]) <= 1e-4)
+                and aircraft.moments_trimmed(t)
                 for t, cl in zip(totals, nodes)
             ]
         )
@@ -136,7 +136,7 @@ class LinearAVLModel:
             if not ok:
                 logger.warning(
                     f"{aircraft.name}: AVL trim did not converge at CL node {cl}: "
-                    f"CLtot={t['CLtot']:.4f}, Cmtot={t['Cmtot']:.2e}"
+                    f"CLtot={t['CLtot']:.4f}, Cmtot={t['Cmtot']:.2e}, Cntot={t['Cntot']:.2e}"
                 )
         return LinearAVLModel(
             aircraft=aircraft,

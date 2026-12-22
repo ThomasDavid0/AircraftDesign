@@ -2,7 +2,7 @@
 state: done
 code: main
 next: "Merged to main on 2026-12-07"
-updated: 2026-12-07
+updated: 2026-12-22
 ---
 
 # Performance pipeline: fixes from the December reviews
@@ -28,8 +28,9 @@ The branch also carries the drag build-up ([drag-build-up.md](drag-build-up.md))
 
 ## Still open
 
-- Check each row of the code review tables against the code and mark what is fixed;
-  the commit messages say "from the code review" without listing rows.
+- What the control chord fraction means on a wing with several panels: a decision for
+  the user, in [code_review.md](../code_review.md) under "Checked on 2026-12-22", which
+  marks every row of the review.
 - [Polar fitting](../tasks/polar-fitting.md) and the [propulsion model](propulsion-model.md):
   the two largest accuracy gains in the pipeline review §2.
 - A regression test on one MACE2 operating point, so refactors cannot move the

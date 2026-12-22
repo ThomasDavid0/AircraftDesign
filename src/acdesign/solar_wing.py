@@ -28,11 +28,11 @@ class SolarWing:
 
     wing: Wing
     npanels: int
-    cell_power = 2.5
     flap_w: float = 0.0
     aileron_w: float = 0.0
     gap: float = 0.02
     chord_gap: float | None = None  # chordwise clearance, see place_panels
+    cell_power: float = 2.5  # W per cell
 
     def data(self):
         return {
@@ -193,6 +193,8 @@ class SolarWing:
             if y0 > 0.5 and not fus_joint_added:
                 y0 += gap * 2
                 fus_joint_added = True
+                if y0 + pw > wing.b / 2:
+                    break  # the joint pushed this row off the tip
 
             # Determine which panel this row is in (check at row start)
             panel_id = wing.get_panel(y0 + pw, from_distance=True)[0]
@@ -386,6 +388,7 @@ def assess_solar_performance(
     comes from aircraft.propulsion with thrust = drag + m*g*climb_rate/u, so
     propeller and motor losses apply, at propulsion_end ("likely", "low" or
     "high" power). Drag is the level-flight drag from the sweep at altitude.
+    A climb_speed outside the kept points raises, as there is no drag for it.
     The climb's rpm, prop and motor efficiency and whether the propulsion can
     deliver it (climb_feasible) are returned too.
     """
@@ -460,6 +463,10 @@ def assess_solar_performance(
         raise ValueError(f"{aircraft.name} has no propulsion system, cannot calculate climb power")
     atm = Atmosphere.alt(altitude)
     u_climb = results.u.iloc[results.power.argmin()] if climb_speed is None else climb_speed
+    if not u_lo <= u_climb <= u_hi:
+        raise ValueError(
+            f"climb_speed {u_climb:g} m/s is outside the usable sweep ({u_lo:g}-{u_hi:g} m/s)"
+        )
     climb_rate = climb_height / climb_time
     drag = 0.5 * atm.rho * u_climb**2 * aircraft.S * np.interp(u_climb, results.u, results.cd)
     thrust = drag + aircraft.mass.m[0] * G * climb_rate / u_climb

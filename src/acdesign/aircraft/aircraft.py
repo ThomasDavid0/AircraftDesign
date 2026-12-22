@@ -70,7 +70,7 @@ class Aircraft:
         }
         self.controls = {k: f"D{i + 1}" for i, k in enumerate(_controls.keys())}
 
-    def plot(self, npoints: int = 100, shift: g.Point = None, fig=None, mode="lines"):
+    def plot(self, npoints: int = 100, shift: g.Point | None = None, fig=None, mode="lines"):
         import plotly.graph_objects as go
 
         fig = fig or go.Figure()
@@ -145,6 +145,15 @@ class Aircraft:
                 )
             commands.append(f"{self.controls[control].lower()} {moment} 0")
         return commands
+
+    def moments_trimmed(self, totals: dict) -> bool:
+        """Whether AVL's total forces have zero moment on each axis trim_commands
+        trims: Cm with a pitch control, Cn with a yaw control."""
+        return all(
+            abs(totals[key]) <= 1e-4
+            for control, key in ((self.pitch_control, "Cmtot"), (self.yaw_control, "Cntot"))
+            if control is not None
+        )
 
     def section_coefficients(self, strips: pd.DataFrame) -> pd.DataFrame:
         """2D airfoil alpha, Cm and Cd for each AVL strip, from its cl and re.
@@ -279,12 +288,11 @@ class Aircraft:
 
         tfdf = parse_total_forces(total_file)
         converged = abs(tfdf["CLtot"] - cl) <= 1e-3 * max(abs(cl), 1e-3)
-        if self.pitch_control is not None:
-            converged = converged and abs(tfdf["Cmtot"]) <= 1e-4
+        converged = converged and self.moments_trimmed(tfdf)
         if not converged:
             logger.warning(
                 f"AVL trim did not converge for {case_name}: CLtot={tfdf['CLtot']:.4f} "
-                f"(asked {cl:.4f}), Cmtot={tfdf['Cmtot']:.2e}"
+                f"(asked {cl:.4f}), Cmtot={tfdf['Cmtot']:.2e}, Cntot={tfdf['Cntot']:.2e}"
             )
 
         sfdf = parse_strip_force_df(strip_file).loc[

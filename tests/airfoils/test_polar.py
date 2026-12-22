@@ -246,3 +246,37 @@ def test_sg6041t_bad_repeat_point_is_gone():
     sg6041t = UIUCPolar.local("SG6041T")
     low_re = sg6041t.drag.loc[sg6041t.drag.re < 2e5]
     assert len(low_re) == 12 and 0.925 not in low_re.Cl.tolist()
+
+
+def _fake_uiuc(monkeypatch, files):
+    """Serve files, a dict of the end of a UIUC url to its text; anything else is a 404."""
+    import io
+    import urllib.error
+    import urllib.request
+
+    def urlopen(url, timeout=None):
+        assert timeout is not None
+        for end, text in files.items():
+            if url.endswith(end):
+                return io.BytesIO(text.encode())
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+
+def test_download_polar_searches_the_volumes(monkeypatch):
+    from acdesign.airfoils.polar import getresource
+
+    files = {
+        f"vol3/SG6041.{ext}": getresource(f"uiuc/SG6041.{ext}").read_text() for ext in ("LFT", "DRG")
+    }
+    _fake_uiuc(monkeypatch, files)
+    polar = UIUCPolar.download("SG6041")
+    assert polar.name == "SG6041"
+    pd.testing.assert_frame_equal(polar.drag, UIUCPolar.local("SG6041").drag)
+
+
+def test_download_of_a_missing_polar_raises(monkeypatch):
+    _fake_uiuc(monkeypatch, {})
+    with pytest.raises(FileNotFoundError, match="NOTANAIRFOIL"):
+        UIUCPolar.download("NOTANAIRFOIL")

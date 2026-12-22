@@ -1,6 +1,6 @@
 import geometry as g
 import numpy as np
-from pytest import approx, fixture, mark
+from pytest import approx, fixture, mark, raises
 
 from acdesign.aircraft.wing import Wing
 from acdesign.aircraft.wing_panel import ControlSurface, WingPanel
@@ -173,6 +173,15 @@ def test_set_control_keeps_zero_tip_chord_panels():
     assert len(wing.panels) == 2
     assert wing.panels[0].control is not None
     assert wing.panels[1].control is None
+    # the hinge is finite: tip_prop applies where the control ends, not at the zero chord
+    assert wing.panels[0].control.tip_prop == approx(0.2)
+    assert wing.panels[0].get_xhinge(1.0) == approx(0.8)
+
+
+def test_set_control_with_no_panel_to_carry_it_raises():
+    wing = Wing("w", g.P0(), [WingPanel.elliptical_cr(0.5, 0.3)])
+    with raises(ValueError, match="aileron"):
+        wing.set_control(ControlSurface("aileron", 0.2, 0.2))
 
 
 def test_chord_at_tip_with_otbd():
@@ -211,3 +220,16 @@ def test_avl_surface_camber_not_counted_twice(tmp_path):
     assert all(float(s[4]) == 0.0 for s in sections)
     # the polar still sets the lift slope
     assert all(c != 1.0 for c in claf)
+
+
+def test_avl_lift_slope_is_blended_between_airfoil_stations(tmp_path):
+    from acdesign.atmosphere import Atmosphere
+
+    panel = WingPanel.trapz_crct(
+        2.0, 0.3, 0.3, ribs=[0, 0.25, 1],
+        airfoils={0: Airfoil.local("SG6041"), 1: Airfoil.local("SD8020")},
+    )
+    lines = panel.create_avl_surface(name="w", atm=Atmosphere.alt(0), u=10, workspace=tmp_path)
+    root, mid, tip = (float(lines[i + 1]) for i, l in enumerate(lines) if l == "CLAF")
+    assert root != tip
+    assert mid == approx(0.75 * root + 0.25 * tip, abs=2e-3)  # AVL lines have 3 decimals

@@ -1,10 +1,10 @@
 import urllib.request
 from collections import namedtuple
 from importlib.resources import files
-from io import TextIOWrapper
+from io import StringIO, TextIOWrapper
 from itertools import chain
 from typing import Literal
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import numpy as np
 import numpy.typing as npt
@@ -402,8 +402,18 @@ class UIUCPolar:
         return UIUCPolar(name, lft, drg)
 
     @staticmethod
-    def download(airfoil_name: str):
-        return UIUCPolar.from_files(airfoil_name, *UIUCPolar._get_uiuc_files(airfoil_name))
+    def download(airfoil_name: str, timeout: float = 30):
+        """Download the LFT and DRG tables from the UIUC database.
+
+        Raises:
+            FileNotFoundError: no volume has the airfoil, or the site can't be reached.
+        """
+        lft, drg = UIUCPolar._get_uiuc_files(airfoil_name, timeout)
+        return UIUCPolar(
+            airfoil_name,
+            LFTDRGParser(StringIO(lft)).read_all(),
+            LFTDRGParser(StringIO(drg)).read_all(),
+        )
 
     @staticmethod
     def local(airfoil_name: str):
@@ -420,25 +430,23 @@ class UIUCPolar:
     #        return UIUCPolars.from_files(*[f"acdesign/data/uiuc/{airfoil_name}.{ld}" for ld in ["LFT", "DRG"]])
 
     @staticmethod
-    def _get_uiuc_files(airfoil_name):
+    def _get_uiuc_files(airfoil_name: str, timeout: float = 30) -> list[str]:
+        """The text of the airfoil's LFT and DRG files, from the first volume with both."""
         for vol in range(1, 5):
-            uiucurl = (
-                f"https://m-selig.ae.illinois.edu/pd/pub/lsat/vol{vol}/{airfoil_name}"
-            )
+            base = f"https://m-selig.ae.illinois.edu/pd/pub/lsat/vol{vol}/{airfoil_name}"
+            texts = []
             try:
-                return [
-                    urllib.request.urlretrieve(f"{uiucurl}.{ld}")[0]
-                    for ld in ["LFT", "DRG"]
-                ]
-            except HTTPError:
-                pass
-            #try:
-            #    dat = urllib.request.urlretrieve(f"https://m-selig.ae.illinois.edu/ads/coord/{airfoil_name}.dat")[0]
-            #except HTTPError:
-            #    dat = None
-            
-        else:
-            return None
+                for suffix in ("LFT", "DRG"):
+                    with urllib.request.urlopen(f"{base}.{suffix}", timeout=timeout) as response:
+                        texts.append(response.read().decode(errors="replace"))
+            except HTTPError as ex:
+                if ex.code == 404:
+                    continue
+                raise FileNotFoundError(f"Cannot download {airfoil_name} from {base}") from ex
+            except (URLError, TimeoutError) as ex:
+                raise FileNotFoundError(f"Cannot download {airfoil_name} from {base}") from ex
+            return texts
+        raise FileNotFoundError(f"No UIUC volume has polars for {airfoil_name}")
 
     def plot_drag_polar(self):
         import plotly.graph_objects as go
@@ -453,7 +461,7 @@ class UIUCPolar:
 
 
 def list_url_files(url, extension):
-    resp = urllib.request.urlopen(url)
+    resp = urllib.request.urlopen(url, timeout=30)
     soup = BeautifulSoup(resp, features="html.parser")
 
     files = [node.get("href") for node in soup.find_all("a")]

@@ -74,7 +74,7 @@ class WingPanel:
     sym: bool = True
     airfoils: dict[float, Airfoil] = field(default_factory=lambda: {0: Airfoil.flat()})
     ribs: list[float] = field(default_factory=lambda: [0, 1])
-    control: ControlSurface = None
+    control: ControlSurface | None = None
     surface: SurfaceCondition = CLEAN
 
     def __post_init__(self):
@@ -260,7 +260,7 @@ class WingPanel:
 
     def create_avl_surface(
         self,
-        shift: g.Point = None,
+        shift: g.Point | None = None,
         component_id: int = 1,
         name: str | None = None,
         atm: Atmosphere | None = None,
@@ -297,12 +297,14 @@ class WingPanel:
             airfoil = self.get_airfoil(y)
             has_afile = airfoil.name != "flat"
 
-            polar = self.section_polar(airfoil)
-            if atm is not None and u is not None and polar is not None:
+            # between two airfoil stations, blend their polars as the drag does
+            airfoils, weights = self.airfoil_weights(y)
+            sections = [(w, self.section_polar(a)) for a, w in zip(airfoils, weights[0]) if w > 1e-12]
+            if atm is not None and u is not None and all(p is not None for _, p in sections):
                 reynolds = atm.rho * u * C[i] / atm.mu
-                alpha0, dclda = polar.linear_approximation(reynolds)
-                alpha0 = alpha0[0]
-                dclda = np.degrees(dclda)[0]
+                lines = [(w, p.linear_approximation(reynolds)) for w, p in sections]
+                alpha0 = sum(w * a0[0] for w, (a0, _) in lines)
+                dclda = np.degrees(sum(w * slope[0] for w, (_, slope) in lines))
             else:
                 alpha0, dclda = 0.0, 2 * np.pi
             # The AFILE camber line already gives AVL the section's zero-lift
@@ -400,7 +402,7 @@ class WingPanel:
             )
         return fig.update_layout(yaxis=dict(scaleanchor="x"))
 
-    def plot_3d(self, npoints: int = 100, shift: g.Point = None, fig=None, sym=False):
+    def plot_3d(self, npoints: int = 100, shift: g.Point | None = None, fig=None, sym=False):
 
         fig = go.Figure() if fig is None else fig
         y = np.linspace(0, 1, npoints)

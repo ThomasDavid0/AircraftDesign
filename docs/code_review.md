@@ -6,6 +6,53 @@ Scope: code-level bugs and bad practice in `src/acdesign`, plus packaging and te
 
 **Headline:** the live MACE2 path (`Aircraft` → AVL → `UIUCPolar` → `PropulsionSystem`) works, but only because the current geometry avoids several traps. Adding a flap, a second airfoil on a panel, a non-integer speed step or an elliptical tip with a control would either crash or silently give wrong numbers. About half the library is dead code that no longer runs against the current API. Deleting it removes about 20 of the issues below.
 
+## Checked on 2026-12-22
+
+Every row was checked against `main` at `84042bb`; the review below is as written
+on 2026-12-03, and its line numbers are out of date. "Fixed" was already on `main`;
+"fixed now" is in the change that added this section. None of it moves the MACE0 or
+MACE2 numbers.
+
+| Rows | State | Notes |
+|---|---|---|
+| 1 | Fixed | `Aircraft.trim_commands` looks the control up by name and raises if it is missing. |
+| 2 | Fixed, remainder fixed now | Failures, timeouts and CL and Cm trim were checked. Yaw trim (Cn) was not: a yaw control that did not trim passed as converged. |
+| 3, 4 | Fixed | Only tables within 5% in Re are merged. Every polar in the package loads, with at least 3 attached points in each table of more than 3. |
+| 5 | Fixed, remainder fixed now | A rib between two airfoil stations got the thin-airfoil lift slope instead of a blend of the two polars. |
+| 6, 7, 8, 10 | Fixed | |
+| 9 | Fixed, remainder fixed now | The tip panel is kept, but the panel inboard of a zero-chord tip got an infinite control chord and hinge position. |
+| 11 | Fixed, remainder fixed now | A `climb_speed` outside the sweep silently used the drag at its end; it now raises. |
+| 12-17 | Fixed | A wheel installed on its own, outside the repo, loads its airfoils, polars and prop tables. |
+| 18-29, 31, 32 | Fixed or deleted | |
+| 30 | Fixed, remainder fixed now | `UIUCPolar.download` still gave a `TypeError` for a missing airfoil and had no timeout. |
+
+Also fixed now, not in the review: `SolarWing.place_panels` raised an error when the
+fuselage joint pushed the last row of cells past the wing tip.
+
+Section 4, still open:
+
+- **Control chord on wings with several panels: needs a decision.** `Wing.set_control`
+  scales the control's chord fraction by the panel's chord over the wing's root or tip
+  chord, so the fraction grows where the chord is larger. A 20% control on a 0.3 m panel
+  followed by one tapering to 0.1 m reaches 60% at the inner panel's end and starts
+  again at 20%. The F3A wing's 30% flap is 42% over its middle. The alternatives are the
+  fraction varying linearly from root to tip (recommended), or a constant control width
+  in metres. MACE0 and MACE2 have single-panel controls and are not affected.
+- `Atmosphere.alt` holds the 30 km values above the table, and warns in pandas: fixed on
+  the mission-model branch (pull request 9).
+- 9.81 is defined in three modules and 4.0 V per cell in two. The cell width `pw` is
+  still a module constant. `SolarWing.ncols` has its own default gap and nothing calls it.
+- `Wing.plot(mode)` does nothing.
+- Ruff is in the dev group and passes, but there is no CI or pre-commit hook to run it.
+
+Fixed in section 4: `cell_power` is a field of `SolarWing` and the wrong type hints named
+there are corrected (both now); file handles, printing in `Airfoil.download`, polar
+extrapolation and lint were fixed before.
+
+Section 5: the old failures are gone. The four tests that fetch from the UIUC site fail
+without access to it. The tests asked for on #1, #3, #5, #7, #9 and #10 exist; the MACE2
+regression case is in pull request 8.
+
 ## 1. Bugs on the live path (used by the MACE2 scripts)
 
 | # | Issue | Where | What goes wrong |

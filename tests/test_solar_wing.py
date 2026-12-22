@@ -133,3 +133,28 @@ def test_straight_to_elliptical_places_two_cells_per_row_on_the_inner_panel():
     assert all(n == 2 for y, n in rows.items() if y + 0.13 <= inner_end)
     assert all(n == 1 for y, n in rows.items() if y + 0.13 > inner_end)
     assert sw.npanels == 2 * sum(rows.values()) == 50
+
+
+def test_climb_speed_outside_the_sweep_raises(aircraft):
+    with pytest.raises(ValueError, match="climb_speed 35"):
+        assess_solar_performance(sweep(600.0), aircraft, npanels=80, climb_speed=35.0)
+
+
+def test_cell_power_can_be_set_per_wing():
+    from acdesign.airfoils import Airfoil
+    from acdesign.solar_wing import SolarWing
+
+    straight = SolarWing.straight("w", 10, 2, Airfoil.local("SG6041"))
+    assert straight.solar_power == approx(2.5 * straight.npanels)
+    better = SolarWing(straight.wing, straight.npanels, cell_power=3.0)
+    assert better.solar_power == approx(3.0 * straight.npanels)
+
+
+def test_row_pushed_off_the_tip_by_the_fuselage_joint_is_not_placed():
+    from acdesign.solar_wing import SolarWing, pw
+
+    # half span 0.71 m: the row after the joint would start at 0.61 m
+    wing = Wing("w", g.P0(), [WingPanel.trapz_crct(1.42, 0.32, 0.32)])
+    ys = {y for _, y in SolarWing.place_panels(wing, gap=0.03)}
+    assert len(ys) == 4
+    assert max(ys) + pw <= wing.b / 2
