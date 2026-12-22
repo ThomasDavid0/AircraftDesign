@@ -77,9 +77,10 @@ def replay(
     Returns the samples with the measured power_prop and power_solar and the
     model's load_<end> and solar_<end> (W). `env` gives the sun (see
     replay_environment); without it there is no solar prediction. t0 is the
-    state time at the environment's start (default the first airborne
-    sample); mask replaces the airborne span.
+    state time at the environment's start (default the state's first sample, as
+    replay_environment has it); mask replaces the airborne span.
     """
+    t0 = float(state.t.iloc[0]) if t0 is None else t0
     s = state[airborne(state) if mask is None else mask].reset_index(drop=True)
     dt = float(np.median(np.diff(s.t)))
     n = max(int(round(smooth / dt)), 1)
@@ -92,7 +93,7 @@ def replay(
     off = (throttle <= motor_off_throttle).to_numpy()
     out = pd.DataFrame(dict(t=s.t, tas=tas, alt=s.alt, roll=roll, throttle=throttle, motor_off=off,
                             power_prop=s.power_prop, power_solar=s.power_solar))  # fmt: skip
-    t_env = s.t.to_numpy() - (s.t.iloc[0] if t0 is None else t0)
+    t_env = s.t.to_numpy() - t0
     sun = env.at(t_env, s.alt.to_numpy()) if env is not None else {}
     for end in ENDS:
         op = model.operate(tas, s.rho.to_numpy(), s.temperature.to_numpy(), mass, 1 / np.cos(roll), climb, dVdt, end)

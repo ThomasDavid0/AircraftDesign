@@ -39,3 +39,18 @@ def test_compare_by_item_counts_passes():
     c = compare_by_item(sim, f)
     assert c[["item", "npass"]].values.tolist() == [[1, 0], [2, 0], [1, 1]]
     assert c.log_duration.to_numpy() == approx([130, 50, 80], abs=0.5)
+
+
+def test_the_sun_is_at_the_states_time_not_the_takeoffs():
+    """replay_environment starts at the state's first sample; the time on the
+    ground before the takeoff counts."""
+    seen = {}
+
+    class Env:
+        def at(self, t, h):
+            seen["t"] = t
+            return {}
+
+    f = flight()
+    rep = replay(true_model(), f, Env())
+    assert seen["t"][0] == approx(rep.t.iloc[0] - f.t.iloc[0]) and seen["t"][0] > 15
