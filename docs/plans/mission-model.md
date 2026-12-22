@@ -1,8 +1,8 @@
 ---
 state: needs-check
 code: branch
-next: "User: try the simplified live dashboard (docs/live.md) on SITL or a replay; PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
-updated: 2026-12-15
+next: "User: try the simplified live dashboard (docs/live.md) on SITL or a replay, and review the missing-wind PR; PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
+updated: 2026-12-22
 where: "branch mission-model; FlightData branch mavlink"
 ---
 
@@ -643,6 +643,13 @@ The map, the state tiles, the prediction table, the airspeed calibration card
 and the power and residual charts are gone; the alarms stay in the header.
 Checked on the SITL live log and on Kenya replayed at 10x in the browser at
 1366 x 768.
+
+**No measured wind** (2026-12-22): ArduPilot sends WIND as exactly zero until it
+has an estimate, and the tool took that, or no WIND at all, as calm air without
+saying so; with a forecast loaded the zero was blended into the forecast. Now
+both count as no wind: the best airspeeds use the wind the simulator is run in
+(ArduPilot's of the last ten minutes, else the forecast's, else calm), and an
+alarm and a line on both cards say which. Unchanged when the wind is there.
 
 Not in phase 3: reading the mission from the vehicle (the tool sends
 nothing: the mission comes from the .waypoints file, or from the telemetry
