@@ -1,9 +1,9 @@
 ---
 state: needs-check
 code: branch
-next: "User: try the simplified live dashboard (docs/live.md) on SITL or a replay; PYPI_TOKEN still pending, then agent merges FlightData mavlink, releases and raises the floors"
-updated: 2026-12-15
-where: "branch mission-model; FlightData branch mavlink"
+next: "User: review the pull request to main and try the live dashboard (docs/live.md); merge FlightData mavlink, add PYPI_TOKEN and publish pfc-geometry and flightdata; then agent raises the floors"
+updated: 2026-12-22
+where: "branch claude/project-thread-j5p2ae (mission-model plus review fixes); FlightData branch mavlink"
 ---
 
 # Mission model: performance model, mission simulation and live telemetry
@@ -737,7 +737,11 @@ timed loiters, with a note of what the script flies.
 | lowest margin in flight: 5th / 10th / 50th percentile | 6 / 34 / 61 Wh | 16 / 53 / 88 Wh | 65 / 75 / 85 Wh |
 
 (124 Wh is a full battery's margin. Point of no return: the base plan's at
-the high end is 276 min, after landing; the optimised plans have none.)
+the high end is 36 min after the launch, in the climb, where the battery is
+lowest; the optimised plans have none. This was first given as 276 min, "after
+landing": the report counted from the environment's start at 06:00, not from the
+10:00 launch. Corrected 2026-12-22. The energy to get home counts no solar
+power, so with the sun on the cells it is on the safe side.)
 
 - In the median weather MACE0 is solar-positive at 6000 m in February: the
   load is 370 Wh and the sun gives 380 Wh over the base plan at the likely
@@ -837,6 +841,33 @@ Not in phase 5:
   Loiter banks for the airspeed where the script banks for the ground speed
   (2-3 degrees less bank at 5 m/s of wind).
 - Forecast-driven replanning in flight (the optimiser runs before the flight).
+
+## Review before merging (2026-12-22)
+
+The branch was reviewed against `main` for a pull request. Fixed, each with a test
+unless noted:
+
+- **Point of no return** in the feasibility report counted from the environment's
+  start, not from the launch (the February base plan above).
+- **Replay's sun** was early by the time on the ground before takeoff:
+  `replay_environment` starts at the log's first sample, `replay` counted from the
+  first airborne one. The MACE0 solar figures in the phase 2 table and in the
+  notebook's section 3 move a little; the load figures do not. They need the
+  local logs: run `mace0_replay.py` again.
+- **Live tool started in flight**: the energy used before the tool started was
+  taken off the battery twice, and with the motor running from the start the
+  battery was taken as full. The voltage, corrected for the current, now gives the
+  starting charge, with a warning.
+- **Live tool after an autopilot reboot** kept the old time base (so the sun was at the
+  wrong time) and the old starting charge. It now starts again.
+- A prediction that finished during an update was lost until the next one.
+- **Forecasts**: a busy or failing server (429, 5xx) now falls back to the cached
+  forecast; one fetched the day before covers the flight offline; windows
+  ending after 23:00 UTC are covered.
+- A waypoint at latitude and longitude 0 (where the aircraft is) and a DO_JUMP to
+  a missing item crashed the mission reader.
+- A mission running past the tabulated sun now says so; an error for a missing
+  battery monitor names the log (no test for this one).
 
 ## Decisions
 

@@ -103,6 +103,10 @@ uv run acdesign-live --aircraft path/to/aircraft.json --listen udpin:0.0.0.0:145
 4. Open <http://127.0.0.1:8050> in a browser, full screen (F11). It refreshes
    every 2 s. The header shows how long ago the last message came.
 
+Start the tool before takeoff if you can: the battery's starting charge is read
+from the voltage at rest. Started in flight, it reads it from the voltage
+corrected for the current, which is less certain, and says so.
+
 `--record` keeps what arrived as a .tlog, so the flight can be replayed
 afterwards. The mirror only forwards while Mission Planner has a link: after
 the aircraft reboots, reconnect Mission Planner. On Windows, allow Python
@@ -135,8 +139,8 @@ uv run acdesign-live --aircraft examples/sitl/sitl_aircraft.json --replay exampl
 ## Other options
 
 - `--forecast auto` (or a cached forecast file): wind, air and cloud ahead from
-  Open-Meteo for the prediction; fetch it with internet before going out, and
-  the cached copy is used offline.
+  Open-Meteo for the prediction; fetch it with internet before going out (the day
+  before will do), and the cached copy is used offline.
 - `--predict-every 5`: seconds between predictions.
 - `--port 8050`: the page's port.
 - `--no-dash`: print a summary every 10 s instead of serving the page.
