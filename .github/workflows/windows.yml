@@ -19,10 +19,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: recursive
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --all-extras
 
       - name: Rehearse the guide
@@ -39,6 +39,7 @@ jobs:
           uv run acdesign-fit local/mace2/mace2_aircraft.json local/rehearsal/rehearsal_powered.tlog local/rehearsal/rehearsal_glides.tlog --out local/rehearsal/fit
 
       - name: The live page over UDP
+        if: success() || failure()
         run: |
           $live = "run acdesign-live --aircraft local/mace2/mace2_aircraft.json --waypoints local/rehearsal/calibration.waypoints --listen udpin:0.0.0.0:14555 --record local/mace2/logs/flight2.tlog"
           $p = Start-Process uv $live -PassThru -NoNewWindow
@@ -53,4 +54,5 @@ jobs:
           exit 0
 
       - name: Tests
+        if: success() || failure()
         run: uv run pytest -q

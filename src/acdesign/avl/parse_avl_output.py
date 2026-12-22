@@ -1,6 +1,8 @@
+import re
 from pathlib import Path
 from typing import NamedTuple, TextIO
 
+import numpy as np
 import pandas as pd
 from scipy.interpolate import make_interp_spline
 
@@ -83,7 +85,8 @@ def parse_strip_force_df(file: Path) -> pd.DataFrame:
                 f, None, " Strip Forces referred to Strip Area, Chord"
             )
 
-            columns = f.readline().strip().split()
+            # older AVL, such as avl/avl.exe, writes "c cl" for c_cl and no Xle or Zle
+            columns = re.sub(r"\bc cl\b", "c_cl", f.readline()).split()
             rows = []
             while True:
                 row = f.readline().strip().split()
@@ -102,6 +105,23 @@ def parse_strip_force_df(file: Path) -> pd.DataFrame:
                 )
             )
             current_surface = None
+
+
+def parse_strip_positions(file: Path) -> pd.DataFrame:
+    """Xle, Yle, Zle of each strip, in order, from an AVL element forces file (fe)."""
+    found = re.findall(r"\b([XYZ]le)\s*=\s*(\S+)", Path(file).read_text())
+    return pd.DataFrame({k: [float(v) for name, v in found if name == k] for k in ("Xle", "Yle", "Zle")})
+
+
+def with_strip_positions(strips: pd.DataFrame, element_file: Path) -> pd.DataFrame:
+    """parse_strip_force_df's strips with Xle and Zle, taken from the element
+    forces of the same geometry if the strip file has none (older AVL)."""
+    if "Xle" in strips:
+        return strips
+    p = parse_strip_positions(element_file)
+    if len(p) != len(strips) or np.abs(p.Yle.to_numpy() - strips.Yle.to_numpy()).max() > 2e-4:
+        raise ValueError(f"{element_file} is not of the same strips as the strip forces")
+    return strips.assign(Xle=p.Xle.to_numpy(), Zle=p.Zle.to_numpy())
 
 
 def parse_strip_forces(file: Path, b: float):
