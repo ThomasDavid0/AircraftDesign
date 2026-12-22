@@ -16,8 +16,6 @@ def _():
 
 @app.cell
 def _(flapped_results, unflapped_results):
-    from turtle import title
-
     import numpy as np
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots   
