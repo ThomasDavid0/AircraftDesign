@@ -1,12 +1,102 @@
 # F3A box biplane: is flying at zero alpha and beta sensible?
 
-2026-12-22. Model: `examples/f3a/box_kite.py`. Numbers: `examples/f3a/zero_alpha.py`.
+2026-12-22. The first half sizes a new layout, with flaps only between the side wings.
+The second half is the study of the first layout that led to it.
 
-**Answer: yes for the flying, if the flaps are full span. With flaps on the inner
-0.5 m only, as modelled so far, no.** Full-span flaps need about 2-10° for normal F3A
-loads, with low hinge moments. Braking sets the servo size, not lift. Two things need
-a decision: snap rolls and spins must be stalled under the rules, and the pusher makes
-the CG harder, not easier.
+**Answer: yes for the flying.** The flaps can stay between the side wings if those move
+out from 0.5 m to 0.9 m apart and the flap grows to 40% of the chord. Normal F3A loads
+then need 3-14° of flap. The same change makes room for the propeller. With a light
+truss behind the wing, the pusher gives up only about 0.05 m of tail arm to a tractor.
+
+## Resized layout
+
+![Top and front views of the resized box biplane](f3a_box_biplane.png)
+
+Model: `examples/f3a/box_biplane.py`. Numbers: `examples/f3a/box_biplane_sizing.py`.
+Battery (1.2 kg) and motor (0.62 kg) are real weights. The other weights are estimates,
+with 0.12 kg for the truss, and add up to 4.66 kg. Loads are for 5.0 kg.
+
+| | First layout | Resized |
+| --- | --- | --- |
+| Between the side wings (flap span) | 0.50 m | 0.90 m |
+| Chord at the middle / tip | 0.30 / 0.15 m | 0.32 / 0.16 m |
+| Flap, share of chord | 30% | 40% |
+| Wing area, and share with flaps | 0.97 m², 31% | 1.09 m², 53% |
+| Between the two wings | 0.40 m | 0.55 m |
+| Side wing height, area for the pair | 0.80 m, 0.50 m² | 0.85 m, 0.52 m² |
+| Box tail, width x height x chord | 0.50 x 0.50 x 0.20 m | 0.90 x 0.55 x 0.15 m |
+
+Both as pushers, with the wing placed for the same stability margin (0.04 m, 12% of
+chord) and the battery at the nose:
+
+| | First layout | Resized |
+| --- | --- | --- |
+| Tail arm, CG to tail quarter chord | 1.35 m | 1.49 m |
+| Pitch damping | 1 | 2.1 times |
+| Flap, level at 20 / 30 m/s | 21° / 6° | 6° / 2.6° |
+| Flap, 3 g at 25 m/s | none | 12° |
+| Flap, 5 g at 30 m/s | none | 14° |
+| Side flap, 1 g knife edge at 20 m/s | 17° | 10° |
+| Roll rate, 10° of aileron at 30 m/s | 305°/s | 235°/s |
+
+"None" means the section cannot make the lift.
+
+**What each dimension does**, changing one at a time from the resized layout (pusher):
+
+| Change | Flap at 3 g, 25 m/s | Flap at 5 g, 30 m/s | Tail arm |
+| --- | --- | --- | --- |
+| Side wings 0.60 m apart | none | none | 1.39 m |
+| Side wings 0.75 m apart | 15° | 25° | 1.44 m |
+| **0.90 m apart, 40% flap (chosen)** | **12°** | **14°** | **1.49 m** |
+| Side wings 1.00 m apart | 10° | 12° | 1.50 m |
+| 30% flap | 20° | 24° | 1.49 m |
+| 50% flap | 10° | 12° | 1.49 m |
+| Middle chord 0.26 m | 14° | 19° | 1.52 m |
+| Middle chord 0.38 m | 11° | 12° | 1.39 m |
+
+The tail is as wide as the side wings are apart, so that straight booms join them, and
+the wider tail is where much of the extra damping comes from.
+
+**Tail arm.** The wing is nearly as far forward as it can go: leading edge 0.15 m from
+the nose, CG at 0.38 m. A tractor gets 1.54 m, with some stability margin to spare. The
+pusher depends on the rear being light: **0.3 kg more in the truss costs 0.16 m of tail
+arm**, down to 1.33 m. Weight behind the CG is the number to protect.
+
+**Elevator.** The tail is again in the flap wash, so it needs about 5° of down elevator at
+20 m/s and in the loops. A fixed mix of 0.3-0.4° of down elevator per degree of flap
+keeps alpha within about 2° from level flight to 5 g; no fixed mix makes it zero
+everywhere.
+
+**Braking.** Opposed flaps, straight down, no propeller, ailerons not used:
+
+| Flap angle | Side flaps only | Wing flaps only | Both |
+| --- | --- | --- | --- |
+| 20° | 39-42 m/s | 36-40 m/s | 29-32 m/s |
+| 30° | 32-36 m/s | 28-33 m/s | 22-25 m/s |
+| 40° | 27-32 m/s | 23-29 m/s | 18-22 m/s |
+
+So about 30° on all four holds a downline near upline speed.
+
+**Torque.** Aerodynamic hinge moment for each whole flap:
+
+| Flap | 5 g, 30 m/s | Braking 30°, 25 m/s | Braking 40°, 30 m/s |
+| --- | --- | --- | --- |
+| Wing flap (0.9 m) | 1.5 N m | 1.6 N m | 2.9 N m (30 kg cm) |
+| Side flap | - | 0.75 N m | 1.3 N m (14 kg cm) |
+
+The wing flaps are best split at the middle, one servo per half, which gives about 15 kg
+cm each in the worst case before any margin, much the same as a side flap.
+
+**Stalling for snaps and spins.** In the linear model each degree of elevator trims about
+5° of alpha, so there is plenty of elevator to stall the wings. The snap itself is not
+modelled.
+
+**Checks.** Finer AVL panels move the flap and elevator angles by about 2%.
+
+# Study of the first layout
+
+Model: `examples/f3a/box_kite.py`. Numbers: `examples/f3a/zero_alpha.py`. Flaps on the
+inner 0.5 m fail here; full-span flaps work but are not wanted.
 
 ![Flap angle against load factor, and downline speed against flap angle](f3a_zero_alpha.png)
 
@@ -108,6 +198,9 @@ roughly halve the torque and need more travel. Otherwise split it between two se
 
 ## Pusher and centre of gravity
 
+Superseded by the resized layout, which uses the real battery and motor weights and a
+much lighter rear. These weights were all guesses.
+
 The neutral point is 0.582 m from the nose with the wing leading edge at 0.4 m. All
 component masses are guesses (list in `zero_alpha.py`): 1.2 kg battery, 0.7 kg motor
 and propeller, 5.0 kg in all.
@@ -134,7 +227,7 @@ From the FAI F3A code, 2026: 2 m span and length, 5.5 kg with batteries. Snap ro
 show a stall break, with the fuselage clearly leaving the flight path, and a spin that
 is not stalled scores zero. P-27 has one snap and one spin; F-27 has five figures with
 snaps and one spin. So the model needs a second flight mode with ordinary elevator and
-enough of it to stall the wings. That is not sized here.
+enough of it to stall the wings.
 [F3A volume](https://cia.fai.org/sites/default/files/document/file/SC4_volume_CIAM_F3A_2026.pdf)
 
 ## Limits of this study
@@ -146,6 +239,7 @@ enough of it to stall the wings. That is not sized here.
 
 ## Next
 
-1. Real component weights, and tractor or pusher.
-2. Full-span flaps, 30% side flaps and wider side wing spacing in the model.
-3. Elevator size for the stalled manoeuvres, and loop entry with a dynamic model.
+1. An estimate of the truss and tail weight, which decides the tail arm.
+2. A wing section, and flap tests or better polars past 15° of flap.
+3. Loop entry, snaps and the braked flaps' wake on the tail: a dynamic model or a foam
+   test model.

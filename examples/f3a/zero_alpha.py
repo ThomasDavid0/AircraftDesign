@@ -30,11 +30,11 @@ WS = avl_workspace() / "zero_alpha"
 # ---------------------------------------------------------------- AVL
 
 
-def avl_cases(ac, cases: dict[str, dict[str, float]]):
+def avl_cases(ac, cases: dict[str, dict[str, float]], ws: Path = WS):
     """Total forces (a column per case), strip cls (likewise) and the strips. A case
     maps AVL variables (a, b, r, p, y or a control name) to a value (degrees, or
     pb/2V, qc/2V, rb/2V); the rest are zero."""
-    ws = avl_workspace(WS)
+    ws = avl_workspace(ws)
     (ws / "geom.avl").write_text("\n".join(ac.dump_avl(workspace=ws, panelling=COARSE)))
     for old in ws.glob("*.out"):
         old.unlink()
@@ -63,15 +63,15 @@ class Linear:
     strips: pd.DataFrame
 
     @classmethod
-    def build(cls, **kwargs):
-        ac = box_kite(split_controls=True, **kwargs)
+    def build(cls, ac, ws: Path = WS):
         steps = {"a": 2.0, "b": 2.0, "r": 0.01, "p": 0.005, "y": 0.01} | dict.fromkeys(ac.controls, 5.0)
-        d, cl, strips = avl_cases(ac, {k: {k: v} for k, v in steps.items()})
+        d, cl, strips = avl_cases(ac, {k: {k: v} for k, v in steps.items()}, ws)
         unit = pd.Series({k: v if k in "rpy" else np.radians(v) for k, v in steps.items()})
         d, cl = d / unit, cl / unit
-        for pair, name in ((("bflap", "tflap"), "flap"), (("belev", "telev"), "elev"),
+        for pair, name in ((("bflap", "tflap"), "flap"), (("belev", "telev"), "elevator"),
                            (("rsfla", "lsfla"), "sflap"), (("rrudd", "lrudd"), "rudder")):  # fmt: skip
-            d[name], cl[name] = d[list(pair)].sum(axis=1), cl[list(pair)].sum(axis=1)
+            if pair[0] in d:
+                d[name], cl[name] = d[list(pair)].sum(axis=1), cl[list(pair)].sum(axis=1)
         return cls(ac, d, cl, strips)
 
     @property
@@ -90,12 +90,12 @@ class Linear:
         rate = (n - 1) * G * self.cref / (2 * V**2) if loop else 0.0
         d = self.d
         if mix is None:
-            a, b = d.flap, d.elev
+            a, b = d.flap, d.elevator
         else:
-            a, b = d.flap + mix * d.elev, d.a
+            a, b = d.flap + mix * d.elevator, d.a
         A = [[-a.CZtot, -b.CZtot], [a.Cmtot, b.Cmtot]]
         x, y = np.linalg.solve(A, [CL + d.p.CZtot * rate, -d.p.Cmtot * rate])
-        cl = self.cl.flap * x + (self.cl.elev * y if mix is None else 0) + self.cl.p * rate
+        cl = self.cl.flap * x + (self.cl.elevator * y if mix is None else 0) + self.cl.p * rate
         return CL, x, y, cl
 
     def knife(self, n: float, V: float):
@@ -123,11 +123,12 @@ class Section:
         }
 
     def __call__(self, c, cf, re, alpha, delta):
-        u = (np.clip(cf, 0.3, 0.4) - 0.3) / 0.1
+        lower = 0.3 if cf <= 0.4 else 0.4
+        u = (np.clip(cf, 0.3, 0.5) - lower) / 0.1
         v = (np.clip(re, 2e5, 4e5) - 2e5) / 2e5
-        f = lambda cf, re: self.fits[cf, re, c](alpha / 6, delta / 20)  # noqa: E731
-        return (1 - u) * ((1 - v) * f(0.3, 200000) + v * f(0.3, 400000)) + u * (
-            (1 - v) * f(0.4, 200000) + v * f(0.4, 400000)
+        f = lambda cf, re: self.fits[round(cf, 1), re, c](alpha / 6, delta / 20)  # noqa: E731
+        return (1 - u) * ((1 - v) * f(lower, 200000) + v * f(lower, 400000)) + u * (
+            (1 - v) * f(lower + 0.1, 200000) + v * f(lower + 0.1, 400000)
         )
 
 
@@ -174,11 +175,17 @@ def flap_drag(delta: float, cf: float) -> tuple[float, float]:
 CLEAN_CDA = 0.025  # m^2: sections at cd 0.008 (0.015) plus an assumed 0.010 for bodies
 
 
-def braking(lin: Linear, deltas=(20, 30, 40, 50, 60)):
+def braking(
+    lin: Linear,
+    deltas=(20, 30, 40, 50, 60),
+    f: dict[str, float] = {"wing": 0.3, "side": 0.4},  # noqa: B006
+    wing_panels: tuple[str, ...] = ("btm_wing", "top_wing"),
+    clean_cda: float = CLEAN_CDA,
+):
     """Terminal speed straight down, no propeller, with top flap up and bottom flap
     down, and the side flaps opposed likewise. Lift past 40 degrees is held at its 40
-    degree value for the induced drag."""
-    f = {"wing": 0.3, "side": 0.4}
+    degree value for the induced drag. f is the flap chord fractions, wing_panels the
+    wing panels that carry flaps."""
     cases = {}
     for delta in deltas:
         eff = {k: np.degrees(SECTION("cl", cf, 4e5, 0.0, min(delta, 40)) / thin_flap_slope(cf)) for k, cf in f.items()}
@@ -188,7 +195,7 @@ def braking(lin: Linear, deltas=(20, 30, 40, 50, 60)):
         cases[f"wing_{delta}"] = wing
     forces, _, strips = avl_cases(lin.ac, cases)
     s_side = strips.Area[strips.surface.str.startswith(("right_wing", "left_wing"))].sum()
-    s_wing = strips.Area[strips.surface.str.contains("_wing_panel")].sum() - s_side
+    s_wing = strips.Area[strips.surface.str.startswith(wing_panels)].sum()
     rows = []
     for case in cases:
         which, delta = case.split("_")
@@ -199,7 +206,7 @@ def braking(lin: Linear, deltas=(20, 30, 40, 50, 60)):
         if which in ("wing", "all"):
             profile += s_wing * np.array(flap_drag(delta, f["wing"]))
         induced = forces[case].CDff * lin.ac.S
-        total = CLEAN_CDA + induced + profile
+        total = clean_cda + induced + profile
         V = np.sqrt(2 * lin.ac.mass.m[0] * G / RHO / total)
         rows.append(dict(flaps=which, delta=delta, induced=induced, profile_low=profile.min(),
                          profile_high=profile.max(), V_slow=V.min(), V_fast=V.max(),
@@ -248,7 +255,7 @@ LOOPS = [(2, 25), (3, 25), (3, 30), (4, 35), (5, 30), (3, 20)]
 def main():
     show = lambda title, rows: print(f"\n{title}\n{pd.DataFrame(rows).round(2).to_string(index=False)}")  # noqa: E731
     deg = np.degrees
-    inner, full = Linear.build(outer_control="aileron"), Linear.build(outer_control="flap")
+    inner, full = (Linear.build(box_kite(outer_control=c, split_controls=True)) for c in ("aileron", "flap"))
 
     for title, lin in (("Flaps on the inner 0.5 m only", inner), ("Full span flaps (flaperons)", full)):
         level = lin.pull(1, 20, False)
@@ -292,7 +299,7 @@ def main():
 
     rows = []
     for wing_x in (0.4, 0.5, 0.55):
-        np_x = Linear.build(outer_control="flap", wing_x=wing_x, cg_x=wing_x + 0.1).neutral_point
+        np_x = Linear.build(box_kite("flap", True, wing_x=wing_x, cg_x=wing_x + 0.1)).neutral_point
         for name, drive in (("pusher", PUSHER), ("tractor", TRACTOR)):
             mass, cg = balance(drive, wing_x, 0.12)
             rows.append(dict(drive=name, wing_x=wing_x, mass=mass, cg_battery_at_nose=cg, neutral_point=np_x,

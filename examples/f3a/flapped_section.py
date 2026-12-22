@@ -1,6 +1,6 @@
 """XFOIL polars of the F3A section with a deflected plain flap: flapped_section.csv.
 
-NACA 0010 (the wings have no section chosen yet), flap 30% and 40% of chord, at the
+NACA 0010 (the wings have no section chosen yet), flap 30%, 40% and 50% of chord, at the
 two Reynolds numbers that bracket the model. ch is XFOIL's hinge moment per
 q c^2 per unit span, positive when the air pushes the flap back up. Points that do
 not converge are left out. Needs xfoil on the path; only run it to remake the csv.
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pandas as pd
 
-FLAP_CHORDS = (0.3, 0.4)
+FLAP_CHORDS = (0.3, 0.4, 0.5)
 DEFLECTIONS = (0.01, 5, 10, 15, 20, 25, 30, 40)
 REYNOLDS = (200_000, 400_000)
 

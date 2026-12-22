@@ -7,12 +7,13 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from box_kite import box_kite
 from zero_alpha import INNER, Linear, braking, real_flap
 
 BLUE, ORANGE, INK, GREY = "#257de0", "#f47230", "#191919", "#666666"
 plt.rcParams.update({"text.color": INK, "axes.labelcolor": GREY, "xtick.color": GREY, "ytick.color": GREY})
 
-inner, full = Linear.build(outer_control="aileron"), Linear.build(outer_control="flap")
+inner, full = (Linear.build(box_kite(outer_control=c, split_controls=True)) for c in ("aileron", "flap"))
 fig, (left, right) = plt.subplots(1, 2, figsize=(10.5, 4.3), dpi=170)
 
 loads = np.linspace(1, 5, 41)
