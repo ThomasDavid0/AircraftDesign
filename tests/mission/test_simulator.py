@@ -116,3 +116,19 @@ def test_a_run_started_in_the_air_flies_the_rest_and_matches_the_whole():
     assert rest.data.soc.iloc[-1] == approx(whole.soc.iloc[-1], abs=0.005)
     scaled = Simulator(sim.model, BATTERY, sim.env, sim.s, power_scale=1.2).run(LEGS, start=start)
     assert scaled.data.energy_load.iloc[-1] == approx(1.2 * rest.data.energy_load.iloc[-1], rel=0.02)
+
+
+def test_flying_past_the_tabulated_sun_warns():
+    from loguru import logger
+
+    said = []
+    sink = logger.add(lambda m: said.append(str(m)), level="WARNING")
+    try:
+        short = MissionEnvironment(SITE, SITE.time("2027-02-10 11:00"), 120.0)
+        Simulator(model(), BATTERY, short, SimSettings()).run(LEGS)
+        assert any("the sun is tabulated" in m for m in said)
+        said.clear()
+        Simulator(model(), BATTERY, env(), SimSettings()).run(LEGS)
+        assert not said
+    finally:
+        logger.remove(sink)

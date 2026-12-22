@@ -411,4 +411,7 @@ class Simulator:
         data = pd.DataFrame(rows, columns=cols)
         data["ground_speed"] = np.hypot(data.vx, data.vy)
         data["height"] = data.h - self.env.site.alt
+        if self.env.sun is not None and a.t > self.env.sun.t[-1] + s.dt:
+            logger.warning(f"the mission runs to {a.t:.0f} s but the sun is tabulated to {self.env.sun.t[-1]:.0f} s: it is "
+                           "held there (give the MissionEnvironment a longer duration)")  # fmt: skip
         return SimResult(data, self.env, m, bat, end, reason, legs)
