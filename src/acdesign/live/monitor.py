@@ -31,7 +31,10 @@ puts its growing `Flight` through `flight_state` (as a log is) and works out:
   the forecast's wind, air and cloud ahead, with ArduPilot's wind and the
   measured solar fraction now, the difference fading over `wind_tau` and
   `cloud_tau` seconds ahead (forecast.blend_wind, blend_cloud). The residual
-  itself stays against the clear sky.
+  itself stays against the clear sky. ArduPilot sends a wind of exactly zero
+  while it has no estimate, so that counts as no wind (`wind_measured`);
+  without one, the prediction is in the forecast's wind, or calm air, and it
+  carries a warning.
 
 `latest` is the newest of each, replaced whole (so other threads can read it).
 Nothing is sent to the aircraft.
@@ -155,12 +158,23 @@ def soc_after(battery: Battery, soc0: float, used_wh):
     return float(out) if np.ndim(out) == 0 else out
 
 
+def wind_measured(state: pd.DataFrame) -> np.ndarray:
+    """Where the state has a wind estimate. ArduPilot sends WIND whether or not
+    its estimate is valid, exactly zero until the EKF starts on one."""
+    if "wind_e" not in state or "wind_n" not in state:
+        return np.zeros(len(state), bool)
+    e, n = state.wind_e.to_numpy(float), state.wind_n.to_numpy(float)
+    return np.isfinite(e) & np.isfinite(n) & ((e != 0) | (n != 0))
+
+
 def estimate(state: pd.DataFrame, battery: Battery, home: g.GPS, soc0: float, solar_wh: float,
              flying: bool | None = None) -> dict:  # fmt: skip
-    """The latest state of the aircraft (see the module docstring)."""
+    """The latest state of the aircraft (see the module docstring); the wind is
+    NaN when there is no estimate of it now."""
     last = state.iloc[-1]
     d = g.GPS(last.lat, last.lon, last.alt) - home if np.isfinite(last.lat) else g.Point(np.nan, np.nan, np.nan)
-    wind_e, wind_n = float(last.get("wind_e", np.nan)), float(last.get("wind_n", np.nan))
+    windy = wind_measured(state.iloc[-1:])[0]
+    wind_e, wind_n = (float(last.wind_e), float(last.wind_n)) if windy else (np.nan, np.nan)
     used = float(last.energy_used)  # load, from the propulsion battery monitors
     net = used - solar_wh
     tail = state.iloc[-50:]  # 10 s at 5 Hz
@@ -430,7 +444,7 @@ class LiveMonitor:
             t_env = est["t"] - self._t_env0
             recent = state[state.t > state.t.iloc[-1] - 600].dropna(subset=["wind_e", "wind_n"]) if "wind_e" in state else []
             measured_wind = None
-            if len(recent) >= 20:
+            if len(recent) >= 20 and wind_measured(recent).any():
                 try:
                     measured_wind = WindProfile.from_state(recent, bin_height=100.0, min_samples=20)
                 except ValueError:
@@ -442,6 +456,9 @@ class LiveMonitor:
                 env.sea_level_pressure = fc["air"]["sea_level_pressure"]
             elif measured_wind is not None:
                 env.wind = measured_wind
+            wind_source = "measured" if measured_wind is not None else "forecast" if fc is not None else "none"
+            seen = state.t[wind_measured(state)]
+            wind_age = est["t"] - float(seen.iloc[-1]) if len(seen) else np.inf
             res = lt.get("residual") or {}
             measured = res.get("flight", {}).get("ratio") if res.get("ready") and res["flight"]["seconds"] > 300 else None
             if measured is not None and abs(measured - 1) < 0.02:
@@ -460,7 +477,7 @@ class LiveMonitor:
                                                max_time=self.horizon)  # fmt: skip
             pred = forward_prediction(self.ac.model, self.ac.battery, env, settings, self.mission(), state, est,
                                       t_env=est["t"] - self._t_env0, mass=self.ac.mass, measured_ratio=measured,
-                                      scripts=self.ac.scripts)  # fmt: skip
+                                      scripts=self.ac.scripts, wind_source=wind_source, wind_age=wind_age)  # fmt: skip
             pred.cloud = cloud
             pred.forecast = fc["describe"] if fc is not None else ""
         self.latest = self.latest | dict(prediction=pred)
