@@ -2,7 +2,7 @@
 state: done
 code: main
 next: "Merged to main on 2026-12-07"
-updated: 2026-12-07
+updated: 2026-12-22
 ---
 
 # Performance pipeline: fixes from the December reviews
@@ -22,6 +22,9 @@ using MACE2 as the worked case.
   viscosity with altitude (`4a8491c`), lookups outside the polar data flagged (`04d6be9`).
 - One AVL workspace per MACE2 option, paths from the script folder (`0777dda`),
   sweeps and summary regenerated (`1f428c5`).
+- Regression test on one MACE2 operating point (option 1, 16 m/s, 6000 m), so
+  refactors cannot move the numbers unnoticed:
+  `tests/performance/test_mace2_operating_point.py` (2026-12-22).
 - Tests: 104 pass, 1 skipped, 1 xfail (2026-12-07).
 
 The branch also carries the drag build-up ([drag-build-up.md](drag-build-up.md)).
@@ -32,5 +35,3 @@ The branch also carries the drag build-up ([drag-build-up.md](drag-build-up.md))
   the commit messages say "from the code review" without listing rows.
 - [Polar fitting](../tasks/polar-fitting.md) and the [propulsion model](propulsion-model.md):
   the two largest accuracy gains in the pipeline review §2.
-- A regression test on one MACE2 operating point, so refactors cannot move the
-  numbers unnoticed.
