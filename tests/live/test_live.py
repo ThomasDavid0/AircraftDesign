@@ -17,6 +17,7 @@ pytest.importorskip("flightdata")
 
 from acdesign.flightlog import LogSetup, flight_state  # noqa: E402
 from acdesign.live import Aircraft, LiveMonitor, Replay, bin_telemetry, find_leg, residual  # noqa: E402
+from acdesign.live.monitor import initial_soc  # noqa: E402
 from acdesign.live.predict import best_airspeeds, loiter_done  # noqa: E402
 from acdesign.mission.battery import Battery  # noqa: E402
 from acdesign.mission.simulator import SimSettings  # noqa: E402
@@ -122,6 +123,70 @@ def test_the_monitor_estimates_and_predicts_the_rest_of_the_mission(replayed, ai
     assert s.loc["low", "energy_battery_wh"] <= s.loc["likely", "energy_battery_wh"] <= s.loc["high", "energy_battery_wh"]
     # SITL's whole mission is about 15 minutes; three are flown
     assert 8 < s.loc["likely", "minutes_left"] < 16
+
+
+def _tlog_after(seconds: float) -> Replay:
+    """The test tlog from `seconds` in: the tool started in flight."""
+    r = Replay.from_tlog(TLOG, speed=None)
+    t0 = r.t0
+    r.messages = [m for m in r.messages if m.arrival >= t0 + seconds]
+    return r.run_all()
+
+
+def test_started_in_flight_the_battery_counts_from_then(replayed, aircraft):
+    """The battery monitors count from boot, the state of charge at the start is
+    read from the voltage when the tool starts: what was drawn before is not
+    taken off twice."""
+    whole = LiveMonitor(replayed, aircraft).update()
+    mon = LiveMonitor(_tlog_after(120), aircraft)
+    lt = mon.update()
+    first, last = lt["state"].energy_used.dropna().iloc[[0, -1]]
+    assert first > 1  # Wh, before the tool started
+    assert lt["estimate"]["energy_load"] == approx(last - first)
+    assert lt["soc_series"].soc.iloc[0] == approx(mon.soc0, abs=1e-3)
+    assert lt["estimate"]["energy_load"] < whole["estimate"]["energy_load"] - 1
+
+
+def test_started_under_load_the_charge_is_from_the_voltage_not_full():
+    b = Battery(4, 10.0, 0.02)
+    i = 9.0  # A, all through the record
+    v = float(b.open_circuit(0.5)) - i * b.resistance
+    state = pd.DataFrame(dict(t=np.arange(100) / 5, voltage=v))
+    assert initial_soc(state, b, np.full(100, i)) == approx(0.5, abs=0.01)
+    flat = Battery(4, 10.0, 0.02, ocv=(np.array([0.0, 1.0]), np.array([4.2, 4.2])))
+    assert initial_soc(state, flat, np.full(100, i)) == 1.0
+
+
+def test_a_reboot_starts_the_monitor_again(aircraft):
+    """After a reboot the vehicle's clock starts from zero: the sun's time base
+    and the starting charge are the new record's."""
+    src = _tlog_after(120)
+    mon = LiveMonitor(src, aircraft)
+    mon.update()
+    assert mon.predict() is not None
+    env, t_env0 = mon.env, mon._t_env0
+    early = Replay.from_tlog(TLOG, speed=None)
+    early.feed_until(early.t0 + 60)  # the same vehicle, its clock two minutes back
+    mon.source = early
+    lt = mon.update()
+    assert mon.env is not env and mon._t_env0 < t_env0 and lt["prediction"] is None
+    assert mon._t_env0 == approx(float(lt["state"].t.iloc[0]))
+    assert lt["calibration"] is not None and lt["estimate"]["soc_count"] <= mon.soc0
+
+
+def test_a_prediction_that_finishes_during_an_update_is_kept(replayed, aircraft, monkeypatch):
+    from acdesign.live import monitor
+
+    mon = LiveMonitor(replayed, aircraft)
+    mon.update()
+    bins = monitor.performance_bins
+
+    def slow_bins(*a, **k):
+        mon.predict()  # the other thread, in the middle of this pass
+        return bins(*a, **k)
+
+    monkeypatch.setattr(monitor, "performance_bins", slow_bins)
+    assert mon.update()["prediction"] is not None
 
 
 def test_an_aircraft_file(tmp_path):

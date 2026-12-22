@@ -136,15 +136,37 @@ def mission_from_record(record) -> Mission | None:
     return Mission(g.GPS(home.lat, home.lon, home.alt), items, "vehicle")
 
 
-def initial_soc(state: pd.DataFrame, battery: Battery, net_current: np.ndarray, max_current: float = 3.0) -> float:
-    """The state of charge at the start, from the voltage corrected for the
-    current over the first ten seconds of samples at low current."""
-    ok = np.isfinite(state.voltage.to_numpy()) & (np.abs(net_current) < max_current)
-    if not ok.any():
+def initial_soc(state: pd.DataFrame, battery: Battery, net_current: np.ndarray, max_current: float = 3.0,
+                within: float = 60.0) -> float:  # fmt: skip
+    """The state of charge at the start of the record, from the voltage
+    corrected for the current: over the first ten seconds of samples at low
+    current in the first `within` seconds, or, when there are none (the tool
+    started in flight), over the first ten seconds whatever the current. Full,
+    with a warning, when the voltage can't say (none, or a flat curve)."""
+    if battery.ocv[1][-1] <= battery.ocv[1][0]:
+        logger.warning("the battery's voltage curve is flat: taken as full at the start of the record")
         return 1.0
+    known = np.isfinite(state.voltage.to_numpy()) & np.isfinite(net_current)
+    ok = known & (np.abs(net_current) < max_current) & (state.t - state.t.iloc[0] < within).to_numpy()
+    if not ok.any():
+        ok = known
+        if not ok.any():
+            logger.warning("no battery voltage: taken as full at the start of the record")
+            return 1.0
+        logger.warning("the record starts under load: the state of charge is from the voltage corrected for the "
+                       "current, and is less certain than from a rested battery")  # fmt: skip
     i = np.flatnonzero(ok)[:50]
     v = state.voltage.to_numpy()[i] + net_current[i] * battery.resistance
     return float(np.clip(battery.soc_from_voltage(np.median(v)), 0, 1))
+
+
+def energy_drawn(state: pd.DataFrame) -> np.ndarray:
+    """The load energy (Wh) since the start of the record. The battery monitors
+    count from the autopilot's boot, which is earlier when the tool is started
+    in flight; the state of charge at the start is from the voltage then."""
+    e = state.energy_used.to_numpy(float)
+    known = np.flatnonzero(np.isfinite(e))
+    return e - e[known[0]] if len(known) else e
 
 
 def soc_after(battery: Battery, soc0: float, used_wh):
@@ -161,7 +183,7 @@ def estimate(state: pd.DataFrame, battery: Battery, home: g.GPS, soc0: float, so
     last = state.iloc[-1]
     d = g.GPS(last.lat, last.lon, last.alt) - home if np.isfinite(last.lat) else g.Point(np.nan, np.nan, np.nan)
     wind_e, wind_n = float(last.get("wind_e", np.nan)), float(last.get("wind_n", np.nan))
-    used = float(last.energy_used)  # load, from the propulsion battery monitors
+    used = float(energy_drawn(state)[-1])  # load, from the propulsion battery monitors
     net = used - solar_wh
     tail = state.iloc[-50:]  # 10 s at 5 Hz
     i_net = ((tail.power_prop - tail.power_solar) / tail.voltage).median()
@@ -303,7 +325,9 @@ class LiveMonitor:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._cal_t = -np.inf
+        self._t_last = -np.inf  # the last state's time, to see the autopilot reboot
         self._predict_lock = threading.Lock()
+        self._latest_lock = threading.Lock()  # update and predict each replace `latest` from its last value
 
     # --- pieces ---
 
@@ -319,6 +343,19 @@ class LiveMonitor:
         p = dict(rec.parameter_values) if rec is not None else {}
         return p | self.ac.params
 
+    def _put(self, **items):
+        with self._latest_lock:
+            self.latest = self.latest | items
+
+    def _restart(self):
+        """Forget what belongs to the record so far: after a reboot of the
+        autopilot its times start again from zero (MavlinkRecord starts again
+        too), and the battery may have been changed."""
+        logger.warning("the vehicle's clock went back (a reboot): the battery, sun, forecast and calibration start again")
+        self.env, self.fc, self.soc0, self._cal_t = None, None, None, -np.inf
+        self._put(estimate=None, prediction=None, calibration=None, residual=None, replay=None, state=None, bins=None,
+                  soc_series=None, alarms=[])  # fmt: skip
+
     def _environment(self, state: pd.DataFrame, home: g.GPS) -> MissionEnvironment | None:
         """One environment from the start of the record for 12 h (the sun is
         tabulated once); its wind is updated before each prediction."""
@@ -331,9 +368,10 @@ class LiveMonitor:
             utc = float((ta - self.flight_.data.time_flight[ta.index]).median()) if len(ta) else None
         if utc is None:
             return None
-        self._t_env0 = float(state.t.iloc[0])
-        start = pd.Timestamp(utc + self._t_env0, unit="s", tz="UTC")
+        t_env0 = float(state.t.iloc[0])
+        start = pd.Timestamp(utc + t_env0, unit="s", tz="UTC")
         site = Site(float(home.lat[0]), float(home.long[0]), float(home.alt[0]), "UTC", "home")
+        self._t_env0 = t_env0
         self.env = MissionEnvironment(site, start, 12 * 3600.0, temperature_offset=self.ac.setup.temperature_offset,
                                       solar=self.ac.model.solar is not None)  # fmt: skip
         if self.forecast is not None:
@@ -341,7 +379,7 @@ class LiveMonitor:
                 self.fc = self._forecast(site, start)
             except Exception as e:  # the prediction goes on without it
                 logger.error(f"no forecast: {e}")
-                self.latest = self.latest | dict(errors=self.latest.get("errors", []) + [f"forecast: {e}"])
+                self._error("forecast", e)
         return self.env
 
     def _forecast(self, site: Site, start: pd.Timestamp) -> dict:
@@ -354,9 +392,10 @@ class LiveMonitor:
         elif str(fc) == "auto":
             past = start < pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=2)
             # from three days before: clear hours to measure the weather model's clear sky against pvlib's
+            # a new one goes two days further, so that fetched the day before it still covers the flight offline
             fc = get_forecast(site, start - pd.Timedelta(days=3), start + pd.Timedelta(hours=13),
-                              kind="historical" if past else "forecast", folder=self.forecast_folder)  # fmt: skip
-        self.forecast = fc
+                              kind="historical" if past else "forecast", folder=self.forecast_folder,
+                              ahead=0.0 if past else 2 * 86400.0)  # fmt: skip
         duration = min(12 * 3600.0, float((fc.times[-1] - start).total_seconds()))
         member = "median" if fc.members > 1 else 0
         out = dict(wind=fc.wind(start, duration, member), cloud=fc.cloud(start, duration, member),
@@ -370,13 +409,17 @@ class LiveMonitor:
         try:
             fl = self.source.flight()
         except Exception as e:  # no attitude yet
-            self.latest = self.latest | dict(status=f"waiting for telemetry ({e})")
+            self._put(status=f"waiting for telemetry ({e})")
             return self.latest
         self.flight_ = fl
         state = flight_state(fl, self.ac.setup, rate=self.rate, name=getattr(self.source, "name", "live"))
         if len(state) < 10:
-            self.latest = self.latest | dict(status="waiting for telemetry")
+            self._put(status="waiting for telemetry")
             return self.latest
+        t_now = float(state.t.iloc[-1])
+        if t_now < self._t_last - 5.0:
+            self._restart()
+        self._t_last = t_now
         home = _home(self.mission(), self.record, fl)
         net_i = ((state.power_prop - state.power_solar) / state.voltage).to_numpy()
         if self.soc0 is None:
@@ -397,25 +440,20 @@ class LiveMonitor:
             if [w.split(":")[0] for w in cal["warnings"]] != [w.split(":")[0] for w in old]:
                 for w in cal["warnings"]:
                     logger.warning(w)
-        alarms = []
-        if res.get("alarm"):
-            alarms.append(res["status"])
-        if cal.get("warnings"):
-            alarms += cal["warnings"]
-        pred = self.latest.get("prediction")
-        if pred is not None and pred.alarms:
-            alarms += pred.alarms
-        net = state.energy_used.to_numpy() - np.nancumsum(state.power_solar.to_numpy()) * dt / 3600
+        net = energy_drawn(state) - np.nancumsum(state.power_solar.to_numpy()) * dt / 3600
         # charge drawn (mAh, solar in less load out), as the battery monitors count it
         mah = np.nancumsum(np.nan_to_num(net_i)) * dt / 3.6
         soc_series = pd.DataFrame(dict(t=state.t, soc=soc_after(self.ac.battery, self.soc0, net), mah=mah))
         bins = performance_bins(self.ac.model, state, mask, self.ac.mass) if mask.sum() > 10 else None
         age = getattr(self.source, "last_message_age", 0.0)
-        self.latest = dict(status="ok", estimate=est, calibration=cal, residual=res, replay=rep, state=state,
-                           prediction=pred, alarms=alarms, home=home, mission=self.mission(), age=age,
-                           soc_series=soc_series, reserve=self.ac.battery.reserve, bins=bins,
-                           capacity=self.ac.battery.capacity,
-                           errors=self.latest.get("errors", []), updated=time.time())  # fmt: skip
+        alarms = ([res["status"]] if res.get("alarm") else []) + list(cal.get("warnings", []))
+        with self._latest_lock:  # a prediction that finished during this pass is kept
+            pred = self.latest.get("prediction")
+            self.latest = dict(status="ok", estimate=est, calibration=cal, residual=res, replay=rep, state=state,
+                               prediction=pred, alarms=alarms + (pred.alarms if pred is not None else []), home=home,
+                               mission=self.mission(), age=age, soc_series=soc_series,
+                               reserve=self.ac.battery.reserve, bins=bins, capacity=self.ac.battery.capacity,
+                               errors=self.latest.get("errors", []), updated=time.time())  # fmt: skip
         return self.latest
 
     def predict(self) -> Prediction | None:
@@ -426,7 +464,8 @@ class LiveMonitor:
             return None
         with self._predict_lock:
             # the prediction's own environment: the current wind and the cloud seen; the monitor's stays clear sky
-            env = copy.copy(self.env)
+            env0 = self.env
+            env = copy.copy(env0)
             t_env = est["t"] - self._t_env0
             recent = state[state.t > state.t.iloc[-1] - 600].dropna(subset=["wind_e", "wind_n"]) if "wind_e" in state else []
             measured_wind = None
@@ -463,8 +502,15 @@ class LiveMonitor:
                                       scripts=self.ac.scripts)  # fmt: skip
             pred.cloud = cloud
             pred.forecast = fc["describe"] if fc is not None else ""
-        self.latest = self.latest | dict(prediction=pred)
+        with self._latest_lock:
+            if self.env is not env0:  # the vehicle rebooted meanwhile
+                return None
+            self.latest = self.latest | dict(prediction=pred)
         return pred
+
+    def _error(self, what: str, e: Exception):
+        with self._latest_lock:
+            self.latest = self.latest | dict(errors=(self.latest.get("errors", []) + [f"{what}: {e}"])[-5:])
 
     # --- loops ---
 
@@ -475,7 +521,7 @@ class LiveMonitor:
                 fn()
             except Exception as e:
                 logger.error(f"{fn.__name__}: {e}\n{traceback.format_exc()}")
-                self.latest = self.latest | dict(errors=(self.latest.get("errors", []) + [f"{fn.__name__}: {e}"])[-5:])
+                self._error(fn.__name__, e)
             self._stop.wait(max(every - (time.monotonic() - t), 0.05))
 
     def start(self) -> LiveMonitor:
