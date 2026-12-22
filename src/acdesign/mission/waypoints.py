@@ -211,7 +211,9 @@ class Mission:
                     logger.warning(f"{self.name} item {it.seq}: DO_JUMP repeats for ever, flown {max_repeats} times")
                     repeats = max_repeats
                 done = counts.get(it.seq, 0)
-                if done < repeats and target in items:
+                if target not in seqs:
+                    logger.warning(f"{self.name} item {it.seq}: DO_JUMP to item {target}, which is not in the mission, skipped")
+                elif done < repeats:
                     counts[it.seq] = done + 1
                     i = seqs.index(target)
                     continue
@@ -239,6 +241,7 @@ class Mission:
             if c == TAKEOFF:
                 out.append(Takeoff(alt, it.seq))
             elif c == WAYPOINT:
+                xy = xy if here else self._last_xy(out)  # 0, 0 is where the aircraft is, as in ArduPlane
                 out.append(Goto(*xy, alt, it.seq))
                 if p1 > 0:
                     out.append(Loiter(*xy, alt, wp_loiter_rad, time=p1, item=it.seq))

@@ -76,3 +76,18 @@ def test_a_script_item_is_read_as_its_pattern(tmp_path):
     ex = _expand_patterns(legs, 12.0)
     assert [type(x).__name__ for x in ex] == ["SetSpeed", "Goto", "SetSpeed", "Loiter", "SetSpeed"]
     assert ex[2].airspeed == 15 and ex[-1].airspeed == 18 and not ex[3].scaled  # back to the speed before
+
+
+def test_a_waypoint_at_zero_and_a_jump_to_nowhere(tmp_path):
+    """Latitude and longitude 0 mean where the aircraft is; a DO_JUMP to an
+    item the mission does not have (home, 0, included) is skipped."""
+    p = tmp_path / "m.waypoints"
+    p.write_text("""QGC WPL 110
+0\t1\t0\t16\t0\t0\t0\t0\t-23.000000\t-67.800000\t4000.000000\t1
+1\t0\t3\t16\t0\t0\t0\t0\t-22.991000\t-67.800000\t300\t1
+2\t0\t3\t16\t0\t0\t0\t0\t0\t0\t350\t1
+3\t0\t3\t177\t0\t2\t0\t0\t0\t0\t0\t1
+4\t0\t3\t177\t9\t2\t0\t0\t0\t0\t0\t1
+""")
+    a, b = read_waypoints(p).legs()
+    assert (b.x, b.y, b.alt) == (a.x, a.y, 4350.0)
