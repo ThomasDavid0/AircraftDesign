@@ -31,6 +31,6 @@ items = ["tasks/mace2-explorer-notebook", "tasks/mace2-explorer-fast", "tasks/ma
 name = "F3A design"
 issue = 5
 status = "Later"
-next = "Restarts when F3A design work resumes"
+next = "User: read docs/f3a_zero_alpha.md, then give component weights and choose tractor or pusher"
 where = "examples/f3a"
 items = ["tasks/f3a-avl-model"]

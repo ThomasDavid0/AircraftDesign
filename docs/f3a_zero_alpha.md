@@ -1,0 +1,151 @@
+# F3A box biplane: is flying at zero alpha and beta sensible?
+
+2026-12-22. Model: `examples/f3a/box_kite.py`. Numbers: `examples/f3a/zero_alpha.py`.
+
+**Answer: yes for the flying, if the flaps are full span. With flaps on the inner
+0.5 m only, as modelled so far, no.** Full-span flaps need about 2-10° for normal F3A
+loads, with low hinge moments. Braking sets the servo size, not lift. Two things need
+a decision: snap rolls and spins must be stalled under the rules, and the pusher makes
+the CG harder, not easier.
+
+![Flap angle against load factor, and downline speed against flap angle](f3a_zero_alpha.png)
+
+## Correction to the earlier results
+
+The saved AVL results asked for a lift coefficient of 0.021 instead of 0.205 at 1 g and
+20 m/s: weight was mass without the 9.81. The script had been fixed since but the
+results had not been rerun. Flap for level flight at 20 m/s is **14.7°, not 1.5°**, and
+elevator 8.0°, not 0.8°. The csv files are now rerun.
+
+## What F3A asks for
+
+Three logged schedules in the FlightData repo (one F23, two P23), scaled to this model
+(5 kg, 0.975 m² for the two wings together):
+
+| | |
+| --- | --- |
+| Median speed | 27-30 m/s |
+| Median speed, uplines / downlines | 23-27 / 33-35 m/s |
+| Load factor, 95% / 99% of the time below | 2.1-2.4 / 2.9-3.5 g |
+| Lift coefficient, median / 95% / 99% | 0.07 / 0.21-0.27 / 0.48-0.53 |
+
+These are ground speeds (the files have no wind), and the top 1% includes snaps, spins
+and stall turns. Script: `docs/review_scripts/f3a_flight_loads.py`.
+
+## Lift at zero alpha
+
+Real flap angle, after correcting AVL with XFOIL. "None" means the section cannot make
+the lift.
+
+| Case | CL | Inner flaps: flap | Full span: flap | Full span: elevator |
+| --- | --- | --- | --- | --- |
+| Level, 15 m/s | 0.37 | none | 9° | +2.7° |
+| Level, 20 m/s | 0.21 | 22° | 4.5° | +1.5° |
+| Level, 30 m/s | 0.09 | 6.5° | 2° | +0.7° |
+| 3 g loop, 30 m/s | 0.27 | none | 5.5° | -0.7° |
+| 3 g loop, 25 m/s | 0.39 | none | 8° | -1.0° |
+| 5 g loop, 30 m/s | 0.46 | none | 9.5° | -2.1° |
+| 3 g loop, 20 m/s | 0.62 | none | 14-17° | -1.6° |
+
+Positive elevator is trailing edge down.
+
+- **Inner flaps fail for two reasons.** They cover 31% of the wing area, and their
+  downwash lands on the tail, which has the same 0.5 m span and nearly the same height.
+- **Full-span flaps double as ailerons.** 10° of aileron gives about 300°/s at 30 m/s,
+  so lift and roll fit together inside about 20°.
+- **The elevator hardly moves.** In level flight the tail needs a little down elevator;
+  in a loop, pitch damping needs a little up, and the two nearly cancel. A fixed
+  flap-to-elevator mix set for level flight is wrong in a loop: alpha goes to -4.5° at
+  3 g and 30 m/s, and -9° at 5 g. With the elevator left at neutral, alpha stays within
+  about 1.3° in level flight above 20 m/s and 2° in the loops. So put flap on the pitch
+  stick and mix in little or no elevator. This covers steady flight only; the start and
+  stop of a loop need a dynamic model.
+- F3A does not allow sensors to drive the surfaces, so alpha cannot be held closed loop.
+
+## Side force at zero beta
+
+| Knife edge | Side flap | Rudder |
+| --- | --- | --- |
+| 1 g, 15 m/s | none | |
+| 1 g, 20 m/s | 11° | 6.7° |
+| 1 g, 25 m/s | 7° | 4.3° |
+| 1 g, 30 m/s | 5° | 3.0° |
+| 2 g, 30 m/s (knife-edge loop) | 9.5° | 5.9° |
+
+The side wings (0.8 m tall, 0.52 m² for the pair) are big enough, with little margin
+below 20 m/s. AVL shows no roll coupling, as expected from the symmetry.
+
+## Downline braking
+
+Opposing each pair (top flap up, bottom down; left and right side flaps opposed) adds
+drag with no net lift or pitching moment. Terminal speed straight down, no propeller:
+
+| Flap angle | Side flaps only | All four wings |
+| --- | --- | --- |
+| 20° | 35-38 m/s | 26-29 m/s |
+| 30° | 28-32 m/s | 20-23 m/s |
+| 40° | 23-28 m/s | 16-19 m/s |
+
+About 20-30° on all four wings holds the downline at upline speed. The range is the
+spread between XFOIL and an empirical flap drag fit; the clean drag area (0.025 m²) is
+part assumption. A propeller brake would help. The risk this does not cover is the
+wake of the braked flaps shaking the tail.
+
+## Flap servo torque
+
+Aerodynamic hinge moment per surface; a servo with a 1:1 linkage sees the same torque,
+before any margin.
+
+| Surface | 5 g loop or 2 g knife edge, 30 m/s | Braking 30°, 25 m/s | Braking 40°, 30 m/s |
+| --- | --- | --- | --- |
+| Inner flap, each wing | 0.33 N m | 0.42 N m | 0.75 N m (8 kg cm) |
+| Outer flap, each | 0.36 N m | 0.50 N m | 0.87 N m (9 kg cm) |
+| Side flap, each | 0.89 N m | 1.55 N m | 2.75 N m (28 kg cm) |
+
+The model gives the side flap about 42% of the chord over its middle, not the 30% it
+asks for, because `Wing.set_control` scales the fraction with chord. A true 30% would
+roughly halve the torque and need more travel. Otherwise split it between two servos.
+
+## Pusher and centre of gravity
+
+The neutral point is 0.582 m from the nose with the wing leading edge at 0.4 m. All
+component masses are guesses (list in `zero_alpha.py`): 1.2 kg battery, 0.7 kg motor
+and propeller, 5.0 kg in all.
+
+| Layout | Wing leading edge | CG with battery right at the nose | Stability margin (% chord) |
+| --- | --- | --- | --- |
+| Pusher | 0.40 m | 0.60 m | -5% (unstable) |
+| Pusher | 0.50 m | 0.64 m | 10% |
+| Pusher | 0.55 m | 0.66 m | 17% |
+| Tractor | 0.40 m | 0.49 m | 28%, so the battery can move back 0.17 m |
+
+- **The pusher costs tail arm.** The motor and propeller move behind the CG, and the
+  battery at the nose only just pays for it. A 15% margin needs the wing about 0.14 m
+  further back, which takes about 10% off the tail arm in the 2 m length limit.
+- **The propeller does not fit yet.** The side wings and fins are 0.5 m apart; 20-22
+  inch propellers are 0.51-0.56 m. Booms at that spacing need to be 0.6 m or more apart.
+- The drag saving is not estimated. Against it, the propeller works in the wakes of
+  four wings and their flaps, which costs efficiency and may add noise (the limit is
+  94 dB(A)), and the flaps lose slipstream at low speed.
+
+## Rules that bear on it
+
+From the FAI F3A code, 2026: 2 m span and length, 5.5 kg with batteries. Snap rolls must
+show a stall break, with the fuselage clearly leaving the flight path, and a spin that
+is not stalled scores zero. P-27 has one snap and one spin; F-27 has five figures with
+snaps and one spin. So the model needs a second flight mode with ordinary elevator and
+enough of it to stall the wings. That is not sized here.
+[F3A volume](https://cia.fai.org/sites/default/files/document/file/SC4_volume_CIAM_F3A_2026.pdf)
+
+## Limits of this study
+
+- NACA 0010 everywhere, as no section has been chosen. XFOIL is optimistic near stall.
+- AVL is linear, with coarse panels: the inner-flap angles read 5% above the fine ones.
+- No fuselage, propeller slipstream, gusts or dynamics.
+- At 5.5 kg every lift flap angle and the downline speed squared go up by 10%.
+
+## Next
+
+1. Real component weights, and tractor or pusher.
+2. Full-span flaps, 30% side flaps and wider side wing spacing in the model.
+3. Elevator size for the stalled manoeuvres, and loop entry with a dynamic model.
