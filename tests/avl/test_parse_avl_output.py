@@ -31,3 +31,13 @@ def test_parse_stability_derivatives():
     data = parse_stability_derivatives(file)
     assert isinstance(data, dict)
     assert len(data)==62
+
+
+def test_parse_negative_value_without_space(tmp_path):
+    """AVL writes "CDff  =-0.0000578" when a negative number fills its field."""
+    file = tmp_path / "total_forces.out"
+    file.write_text(
+        " Vortex Lattice Output -- Total Forces\n"
+        "  CLff  =   0.02234     CDff  =-0.0000578    | Trefftz\n"
+    )
+    assert parse_total_forces(file) == {"CLff": 0.02234, "CDff": -0.0000578}
