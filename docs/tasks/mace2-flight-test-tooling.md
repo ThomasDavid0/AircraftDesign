@@ -52,13 +52,20 @@ MACE0's. Added ([flight_test.md](../flight_test.md) is the procedure):
   February 2026) keeps at least 82% charge at the likely power, 63% with 1.5
   times the load (about MACE0's shortfall against its prediction) and 13%, below
   the reserve, with twice. One day's weather, so only a check that the tools run.
+- The guide's rehearsal on a clean clone, on Linux and on Windows (GitHub Actions,
+  `.github/workflows/windows.yml`): build, card, check, made-up flights, fit, and the
+  live page listening and recording over UDP. The fit gives the invented aircraft
+  back: drag 1.14 of 1.15, efficiency 0.50 of 0.50, airspeed scale 1.050 of 1.05.
+- The Windows AVL (`avl.exe`) is an older version with other output columns; its
+  model is within 0.12% of the Linux one's.
 
 ## Not checked
 
 - `acdesign-fit` on a real `.bin` with glides: the logs are not in the repository.
   Fitting MACE0's should give `mace0_model.py`'s hybrid model.
-- The tools on Windows, and `--fetch` against the forecast service (not
-  reachable from where this was written).
+- The live page fed by Mission Planner itself, and `--fetch` against the forecast
+  service (not reachable from where this was written).
+- `february_plan.py` on Windows.
 
 The MACE2 options' sweeps are marked stale by `mace2_options.py --check`, because
 their key covers the source files; the builder's results have not changed.
