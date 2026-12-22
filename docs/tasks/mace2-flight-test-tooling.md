@@ -1,7 +1,7 @@
 ---
 state: needs-check
 code: branch
-next: "User: the as-built dimensions, mass, propulsion, battery and monitors for mace2_as_built.toml; review the pull request"
+next: "User: the as-built dimensions, mass, propulsion, battery and monitors for local/mace2/mace2_as_built.toml; review the pull request"
 updated: 2026-12-22
 where: "branch claude/project-thread-crzk08, on top of pull request 9"
 ---
@@ -17,16 +17,22 @@ The live tool, simulator and log reader were there, but only MACE0 and SITL had
 files they could load, and fitting a model to logs was a script written for
 MACE0's. Added ([flight_test.md](../flight_test.md) is the procedure):
 
-- `examples/solar_plane/mace2/mace2_as_built.toml`: every dimension, in metres.
-  `mace2_as_built.py` makes the predicted model and the aircraft file from it in
-  about four seconds. Sections not listed in `confirmed` are named as
-  placeholders by every tool, the live page included.
+- `mace2_as_built.toml`: every dimension, in metres. The committed one, in
+  `examples/solar_plane/mace2/`, holds placeholders only; the real one is
+  `local/mace2/mace2_as_built.toml` (made by `--init`), which git ignores along
+  with everything made from it. `mace2_as_built.py` makes the
+  predicted model and the aircraft file from it in about four seconds. Sections
+  not listed in `confirmed` are named as placeholders by every tool, the live
+  page included.
 - `acdesign-cards`: test airspeeds with the power and glide expected at each,
   and a calibration mission.
 - `acdesign-check`: the laptop, aircraft file, mission and forecast, before going out.
 - `acdesign-fit`: `.bin` or `.tlog` logs against the model, and the hybrid and
   flight models fitted to them, for any aircraft file.
-- `examples/february/february_plan.py --aircraft`: the February plan for MACE2.
+- `acdesign-rehearse`: made-up telemetry of the test flights, to go through the
+  whole procedure at the desk.
+- `examples/february/february_plan.py --aircraft --site`: the February plan for
+  MACE2 at the real site, written next to the aircraft file.
 
 ## Assumed until confirmed
 

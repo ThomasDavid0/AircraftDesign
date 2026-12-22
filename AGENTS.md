@@ -19,12 +19,12 @@ The repository is public on GitHub (ThomasDavid0/AircraftDesign).
 | `src/acdesign/flightlog/` | ArduPilot logs through PyFlightCoach: `FlightLog`, `flight_state` (from any flightdata `Flight`), airspeed calibration, steady windows |
 | `src/acdesign/mission/` | Mission environment (air, wind, sun), forecasts (Open-Meteo, cached for offline use), battery, `.waypoints` and scripted paths (`Pattern`), simulator, feasibility, Monte Carlo, optimisation, replay |
 | `src/acdesign/live/` | The live tool: telemetry sources and replay, state estimate, forward prediction, model residual, Dash page (`acdesign-live`) |
-| `src/acdesign/flighttest/` | Flight testing: test cards and a calibration mission (`acdesign-cards`), the pre-flight check (`acdesign-check`), logs against the model and the model fitted to them (`acdesign-fit`); procedure in `docs/flight_test.md` |
+| `src/acdesign/flighttest/` | Flight testing: test cards and a calibration mission (`acdesign-cards`), the pre-flight check (`acdesign-check`), made-up flights to rehearse with (`acdesign-rehearse`), logs against the model and the model fitted to them (`acdesign-fit`); procedure in `docs/flight_test.md` |
 | `src/acdesign/solar_wing.py` | Wings tiled with solar cells, and the mission arithmetic |
 | `src/acdesign/atmosphere.py` | Standard atmosphere, including viscosity |
 | `src/acdesign/data/` | Package data: atmosphere table, AVL keywords, UIUC airfoils and polars, mass budget |
 | `examples/solar_plane/mace0/` | MACE0 model and its comparison with flight tests |
-| `examples/solar_plane/mace2/` | MACE2 as built (`mace2_as_built.toml` and the files made from it for the flight-test tools); design options 1-3, their sweeps and the performance summary |
+| `examples/solar_plane/mace2/` | MACE2 as built (`mace2_as_built.toml`, placeholders only, and the files made from it for the flight-test tools; the real ones are in the ignored `local/mace2/`); design options 1-3, their sweeps and the performance summary |
 | `examples/sitl/` | ArduPlane SITL: calibration flight and fit, the SITL mission and a Lua scripted path against their predictions, telemetry out for the live tool |
 | `examples/february/` | A February mission at the stand-in Chile site: feasibility, Monte Carlo and an optimised plan |
 | `examples/f3a/` | F3A aerobatic model in AVL |
@@ -38,7 +38,7 @@ The repository is public on GitHub (ThomasDavid0/AircraftDesign).
 - The environment is uv: `pyproject.toml`, `uv.lock` and `.python-version`
   (3.13). Set it up with `git submodule update --init` and
   `uv sync --all-extras`; run everything with `uv run`.
-- `.env` sets `AVL_PROGRAM` and `AVL_WORKSPACE`; variables set in the shell win.
+- AVL defaults to the binary in `avl/` (Linux, Windows). `.env` can set `AVL_PROGRAM` and `AVL_WORKSPACE`; variables set in the shell win.
   Each example writes its AVL files to its own workspace folder, built from the
   script's folder, so scripts run from any working directory.
 - Run the tests and lint from the repository root:
@@ -89,6 +89,7 @@ install takes their PyPI releases, at the floors in `pyproject.toml`.
 - Do not commit generated AVL workspaces or marimo session files.
 - The repo is public. Raw flight logs and flight-test data from work projects
   (`~/projects/work/MACE`) stay out of it unless the user has said they can go in.
+  Real dimensions, test sites and fitted models go in `local/`, which git ignores.
 - Prefer root-cause fixes over workarounds, and keep validation runs short.
 
 ## Branches

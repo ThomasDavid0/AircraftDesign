@@ -94,6 +94,10 @@ def parse_strip_force_df(file: Path) -> pd.DataFrame:
                     rows.append([float(v) for v in row])
                 else:
                     break
+            expected = kwargs.get("Spanwise")
+            if expected is not None and len(rows) != int(expected):
+                raise ValueError(f"{Path(file).name}, {current_surface}: {len(rows)} strips read of {int(expected)}; "
+                                 f"columns {columns}, stopped at {row}")  # fmt: skip
             wing, panel = None, None
             if "panel" in current_surface:
                 wing, panel = current_surface.split(" ")[0].split("_panel_", 1)
