@@ -53,7 +53,9 @@ SWEEPS = {0: (7.0, 26.0), 4000: (8.5, 30.0), 6000: (9.5, 34.0)}
 # W, the electronics on the propulsion battery: what MACE0 drew with the motor
 # off (docs/plans/mission-model.md, phase 1). To be measured on MACE2.
 AVIONICS_POWER = 12.0
-TOLERANCE = 1e-6  # relative, for --check
+# Relative, for --check. The files are made on Linux; the older AVL in avl.exe gives
+# values up to 0.12% different.
+TOLERANCE = 3e-3 if sys.platform == "win32" else 1e-6
 
 
 def read_dimensions(path: Path = DIMENSIONS) -> dict:
