@@ -48,3 +48,14 @@ def test_slow_and_into_wind_and_steep_turns_are_flagged():
     goto = r.legs[r.legs.kind == "Goto"].iloc[0]
     assert goto.min_ground_speed == approx(1, abs=0.3) and "ground speed" in goto.problems
     assert not r.feasible["likely"]
+
+
+def test_the_point_of_no_return_is_from_the_launch():
+    """The same mission launched two hours into the environment has the same
+    point of no return."""
+    small = Battery(4, 3.0, 0.05, reserve=0.3)
+    long = [Takeoff(4200.0), Goto(0.0, 15000.0, 4200.0), Land(0.0, 0.0)]
+    sim = Simulator(model(False), small, env(solar=False), SimSettings())
+    now, later = (feasibility(sim, long, ends=("likely",), t0=t0).summary.iloc[0] for t0 in (0.0, 7200.0))
+    assert later.point_of_no_return_min == approx(now.point_of_no_return_min, abs=0.01)
+    assert later.point_of_no_return_min < later.duration_min

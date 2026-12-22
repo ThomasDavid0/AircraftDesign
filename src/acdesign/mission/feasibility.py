@@ -62,8 +62,9 @@ def _fmt(v) -> str:
 
 
 def point_of_no_return(sim: Simulator, run: SimResult, every: float = 30.0) -> tuple[float, pd.DataFrame]:
-    """The last time (s) at which the aircraft can still get home with the
-    reserve, and the margin (Wh) against time. inf if it can at every point."""
+    """The last time (s from the environment's start, as run.data.t) at which the
+    aircraft can still get home with the reserve, and the margin (Wh) against
+    time. inf if it can at every point; the run's first time if it never can."""
     d = run.data
     bat = sim.battery
     step = max(int(round(every / max(d.t.iloc[1] - d.t.iloc[0], 1e-9))), 1) if len(d) > 1 else 1
@@ -76,7 +77,7 @@ def point_of_no_return(sim: Simulator, run: SimResult, every: float = 30.0) -> t
     if len(bad) == 0:
         return np.inf, margin
     i = bad[0]
-    return (float(margin.t.iloc[i - 1]) if i > 0 else 0.0), margin
+    return float(margin.t.iloc[max(i - 1, 0)]), margin
 
 
 def leg_checks(run: SimResult, limits: FeasibilityLimits = FeasibilityLimits()) -> pd.DataFrame:
@@ -124,7 +125,7 @@ def feasibility(
     heading0: float = 0.0, t0: float = 0.0,
 ) -> FeasibilityReport:  # fmt: skip
     """The mission flown at each end from the ground at t0 (s from the
-    environment's start)."""
+    environment's start). Times in the report are from the launch."""
     runs, summary, per_leg = {}, [], []
     for end in ends:
         run = sim.run(legs, end, soc0, heading0, t0=t0)
@@ -152,7 +153,7 @@ def feasibility(
                 soc_end=s["soc_end"],
                 reserve=sim.battery.reserve,
                 margin_wh=margin,
-                point_of_no_return_min=pnr / 60,
+                point_of_no_return_min=(pnr - t0) / 60,
                 min_stall_margin=s["min_stall_margin"],
                 problems=", ".join(problems),
             )
