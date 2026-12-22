@@ -20,7 +20,26 @@ not:
 
 Alarms appear along the top: measured power outside the model's band for a
 minute, the airspeed calibration, landing below the reserve, the point of no
-return within five minutes, and next legs that cannot be flown.
+return within five minutes, next legs that cannot be flown, and no measured
+wind (below).
+
+## When there is no measured wind
+
+The best airspeeds and the prediction need the wind. If the aircraft has given
+no wind estimate for 10 s, an alarm says so and what is used instead, and both
+number cards carry a red "no wind estimate now" line. What is used, in this order:
+
+1. ArduPilot's wind of the last ten minutes, if it gave one (with a forecast,
+   blended into the forecast ahead, as usual);
+2. the forecast wind, with `--forecast`;
+3. calm air. Do not fly the best airspeed to a waypoint or home on this if there
+   is any wind: into a headwind the right speed is faster than the one shown,
+   and the battery at the end can be too hopeful.
+
+ArduPilot sends a wind of exactly zero until it has an estimate, so the tool
+takes exactly zero as no estimate. Expect the alarm on the ground and just
+after takeoff. If it stays once the aircraft is flying, check that WIND is in
+the telemetry (Mission Planner's MAVLink Inspector, Ctrl-F).
 
 ## Reading the two performance charts
 
@@ -139,8 +158,9 @@ uv run acdesign-live --aircraft examples/sitl/sitl_aircraft.json --replay exampl
 ## Other options
 
 - `--forecast auto` (or a cached forecast file): wind, air and cloud ahead from
-  Open-Meteo for the prediction; fetch it with internet before going out (the day
-  before will do), and the cached copy is used offline.
+  Open-Meteo for the prediction, and the wind for the best airspeeds while the
+  aircraft gives none; fetch it with internet before going out (the day before
+  will do), and the cached copy is used offline.
 - `--predict-every 5`: seconds between predictions.
 - `--port 8050`: the page's port.
 - `--no-dash`: print a summary every 10 s instead of serving the page.

@@ -282,6 +282,13 @@ def figures(lt: dict) -> dict:
     return dict(drag=drag_figure(lt), propulsion=propulsion_figure(lt), energy=energy_figure(lt))
 
 
+def _wind_line(wind: str | None) -> list:
+    """A card's line saying its numbers are not in a wind measured now."""
+    from dash import html
+
+    return [html.Div(f"no wind estimate now: in {wind}", className="s bad")] if wind else []
+
+
 def best_card(lt: dict):
     from dash import html
 
@@ -312,7 +319,7 @@ def best_card(lt: dict):
         extra += " · outside the polar's CL range"
     lines.append(extra)
     return [html.Div(label, className="k"), html.Div([f"{_f(eas)} ", html.Small("m/s EAS")], className="v"),
-            *[html.Div(x, className="s") for x in lines]]  # fmt: skip
+            *[html.Div(x, className="s") for x in lines], *_wind_line(b.get("wind"))]  # fmt: skip
 
 
 def mission_card(lt: dict):
@@ -340,6 +347,7 @@ def mission_card(lt: dict):
         html.Div(f"{mah_end(lk):,.0f} mAh drawn in all · {mah_end(lk) - mah_now:,.0f} still to draw", className="s"),
         html.Div(f"{lk.margin_wh:+.1f} Wh over the reserve", className="bad" if lk.margin_wh < 0 else "s"),
         html.Div(pnr_txt, className="bad" if np.isfinite(pnr) and pnr < 5 else "s"),
+        *_wind_line(pred.wind),
     ]  # fmt: skip
 
 
@@ -461,8 +469,9 @@ def text_summary(lt: dict) -> str:
     est, pred = lt.get("estimate"), lt.get("prediction")
     if est is None:
         return lt.get("status", "")
+    wind = f"{est['wind_speed']:.1f} from {est['wind_from']:.0f}" if np.isfinite(est["wind_speed"]) else "not measured"
     out = [f"t {est['t']:.0f} s {est['mode']} item {est['mission_item']}: {est['height']:.0f} m, EAS {est['eas']:.1f}, "
-           f"wind {est['wind_speed']:.1f} from {est['wind_from']:.0f}, load {est['power_load']:.0f} W, "
+           f"wind {wind}, load {est['power_load']:.0f} W, "
            f"used {est['energy_net']:.1f} Wh, SoC {100 * est['soc_count']:.0f} %"]  # fmt: skip
     b = lt.get("bins")
     if b is not None and len(b):

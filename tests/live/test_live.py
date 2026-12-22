@@ -6,6 +6,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -20,6 +21,7 @@ from acdesign.live import Aircraft, LiveMonitor, Replay, bin_telemetry, find_leg
 from acdesign.live.monitor import initial_soc  # noqa: E402
 from acdesign.live.predict import best_airspeeds, loiter_done  # noqa: E402
 from acdesign.mission.battery import Battery  # noqa: E402
+from acdesign.mission.environment import WindProfile  # noqa: E402
 from acdesign.mission.simulator import SimSettings  # noqa: E402
 from acdesign.mission.waypoints import Goto, Loiter, SetSpeed, read_waypoints  # noqa: E402
 from acdesign.performance.model import PerformanceModel  # noqa: E402
@@ -187,6 +189,98 @@ def test_a_prediction_that_finishes_during_an_update_is_kept(replayed, aircraft,
 
     monkeypatch.setattr(monitor, "performance_bins", slow_bins)
     assert mon.update()["prediction"] is not None
+
+
+def _without_wind(replayed, how, after=0.0):
+    """The replayed flight with its WIND taken out `after` s into it: "missing"
+    (not sent), or "zero" (what ArduPilot sends while it has no estimate)."""
+    fl = replayed.flight()  # a new Flight each time
+    late = fl.data.time_flight >= fl.data.time_flight.iloc[0] + after
+    fl.data.loc[late, ["wind_N", "wind_E"]] = np.nan if how == "missing" else 0.0
+    return fl
+
+
+def _predicted(replayed, aircraft, flight, forecast_wind=None):
+    """A monitor with one prediction of `flight`, with an optional forecast."""
+    mon = LiveMonitor(SimpleNamespace(record=replayed.record, flight=lambda: flight, name="test"), aircraft)
+    mon.update()
+    if forecast_wind is not None:
+        mon.fc = dict(wind=forecast_wind, cloud=lambda t: np.ones_like(t), duration=12 * 3600.0, describe="a forecast",
+                      air=dict(temperature_offset=0.0, sea_level_pressure=101325.0))  # fmt: skip
+    mon.predict()
+    return mon
+
+
+def _expected_best(mon, wind_e, wind_n):
+    """The best airspeed along the leg in this wind, in the prediction's air."""
+    est, b = mon.latest["estimate"], mon.latest["prediction"].best
+    leg = next(x for x in mon.mission().legs(80.0, 100.0) if x.item == b["leg_item"] and not isinstance(x, SetSpeed))
+    air = mon.env.at(0.0, est["alt"])
+    course = float(np.arctan2(leg.x - est["x"], leg.y - est["y"]))
+    return best_airspeeds(mon.ac.model, air["rho"], air["T"], None, wind_e, wind_n, {"leg": course})
+
+
+@pytest.mark.parametrize("how", ["missing", "zero"])
+def test_no_wind_estimate_is_warned_of_and_taken_as_calm(replayed, aircraft, how):
+    mon = _predicted(replayed, aircraft, _without_wind(replayed, how))
+    assert np.isnan(mon.latest["estimate"]["wind_speed"])
+    pred = mon.latest["prediction"]
+    assert [a for a in pred.alarms if "wind" in a] == [
+        "no wind estimate from the aircraft: the best airspeeds and the prediction are in calm air"]  # fmt: skip
+    assert pred.wind == pred.best["wind"] == "calm air"
+    assert pred.best["leg_ground"] == approx(_expected_best(mon, 0.0, 0.0)["leg_ground"])
+    assert any("wind" in a for a in mon.update()["alarms"])  # along the top of the page
+
+
+@pytest.mark.parametrize("how", ["missing", "zero"])
+def test_no_wind_estimate_uses_the_forecast_wind(replayed, aircraft, how):
+    wind = WindProfile.uniform(9.0, 180.0)
+    mon = _predicted(replayed, aircraft, _without_wind(replayed, how), wind)
+    pred = mon.latest["prediction"]
+    assert [a for a in pred.alarms if "wind" in a] == [
+        "no wind estimate from the aircraft: the best airspeeds and the prediction are in the forecast wind"]  # fmt: skip
+    assert pred.wind == pred.best["wind"] == "the forecast wind"
+    assert pred.best["leg_ground"] == approx(_expected_best(mon, 0.0, 9.0)["leg_ground"])
+    # the whole prediction is in the forecast's wind, not one pulled towards a zero from the aircraft
+    calm = _predicted(replayed, aircraft, _without_wind(replayed, "missing")).latest["prediction"]
+    windy = _predicted(replayed, aircraft, _without_wind(replayed, "missing"), wind).latest["prediction"]
+    assert pred.summary.minutes_left.to_numpy() == approx(windy.summary.minutes_left.to_numpy())
+    assert pred.summary.minutes_left[0] != approx(calm.summary.minutes_left[0], rel=1e-3)
+
+
+def test_a_lost_wind_estimate_keeps_the_last_one(replayed, aircraft):
+    """The best airspeeds go on in the simulator's wind, warned of after WIND_GAP."""
+    t = replayed.flight().data.time_flight
+    length = t.iloc[-1] - t.iloc[0]
+    for gap, warned in ((5.0, False), (60.0, True)):
+        mon = _predicted(replayed, aircraft, _without_wind(replayed, "missing", after=length - gap))
+        assert np.isnan(mon.latest["estimate"]["wind_speed"])
+        pred = mon.latest["prediction"]
+        alarms = [a for a in pred.alarms if "wind" in a]
+        assert len(alarms) == warned and bool(pred.wind) == warned
+        if warned:
+            assert "the aircraft's wind of the last ten minutes" in alarms[0]
+        assert pred.best["leg_ground"] != approx(_expected_best(mon, 0.0, 0.0)["leg_ground"], rel=1e-3)
+
+
+def test_a_measured_wind_is_used_without_a_warning(replayed, aircraft):
+    for forecast in (None, WindProfile.uniform(9.0, 180.0)):
+        mon = _predicted(replayed, aircraft, replayed.flight(), forecast)
+        est, pred = mon.latest["estimate"], mon.latest["prediction"]
+        assert not [a for a in pred.alarms if "wind" in a] and pred.wind == pred.best["wind"] == ""
+        assert pred.best["leg_ground"] == approx(_expected_best(mon, est["wind_e"], est["wind_n"])["leg_ground"])
+
+
+def test_the_cards_say_when_the_wind_is_not_measured(replayed, aircraft):
+    pytest.importorskip("dash")
+    from acdesign.live.app import best_card, mission_card, text_summary
+
+    calm = _predicted(replayed, aircraft, _without_wind(replayed, "zero")).latest
+    measured = _predicted(replayed, aircraft, replayed.flight()).latest
+    for card in (best_card, mission_card):
+        assert "no wind estimate now: in calm air" in str(card(calm))
+        assert "no wind estimate" not in str(card(measured))
+    assert "wind not measured" in text_summary(calm) and "wind not measured" not in text_summary(measured)
 
 
 def test_an_aircraft_file(tmp_path):

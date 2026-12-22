@@ -15,7 +15,10 @@ far, once there are five minutes of it), giving the battery at landing
 against the reserve, the time to the point of no return, and whether the next
 legs can be flown. The best airspeeds in the current wind are worked out at
 the likely end: for endurance (least power), and for range along the current
-leg and towards home (least energy per metre over the ground).
+leg and towards home (least energy per metre over the ground). When the
+aircraft gives no wind now, they are worked out in the wind the simulator is
+run in (the environment's: ArduPilot's of the last ten minutes, the forecast's,
+or calm), and `wind_warning` says so.
 """
 
 from __future__ import annotations
@@ -37,6 +40,9 @@ from acdesign.performance.model import ENDS, PerformanceModel
 
 AUTO, RTL = 10, 11
 FEASIBILITY_LIMITS = FeasibilityLimits()
+WIND_GAP = 10.0  # s without a wind estimate before it is warned of (a lost message or two is not)
+# what the simulator's wind is, by where it came from
+WIND_SOURCES = {"measured": "the aircraft's wind of the last ten minutes", "forecast": "the forecast wind", "none": "calm air"}
 
 
 @dataclass
@@ -51,6 +57,7 @@ class Prediction:
     seconds: float = np.nan  # how long it took
     cloud: float = 1.0  # the fraction of the clear-sky sun it was run with, now
     forecast: str = ""  # the forecast it was run with, and its age
+    wind: str = ""  # the wind it was run in, when that is not one measured now
 
 
 def _local(state: pd.DataFrame, home: g.GPS) -> tuple[np.ndarray, np.ndarray]:
@@ -171,6 +178,19 @@ def best_airspeeds(model: PerformanceModel, rho: float, T: float, mass, wind_e: 
     return out
 
 
+def wind_warning(source: str, age: float, measured_now: bool) -> tuple[str, str]:
+    """(the alarm, the wind the prediction was run in) when it does not rest on
+    a wind measured now; empty when it does. source is a key of WIND_SOURCES,
+    age the time since the last wind estimate (s, inf if there was none)."""
+    if source == "measured" and age <= WIND_GAP:
+        return "", ""
+    wind = WIND_SOURCES[source]
+    if measured_now:  # the first seconds of an estimate: too few samples for the simulator's wind
+        return f"wind only just measured: the prediction is still in {wind}", wind
+    why = f"no wind estimate from the aircraft for {age:.0f} s" if np.isfinite(age) else "no wind estimate from the aircraft"
+    return f"{why}: the best airspeeds and the prediction are in {wind}", wind
+
+
 def forward_prediction(
     model: PerformanceModel,
     battery: Battery,
@@ -185,9 +205,13 @@ def forward_prediction(
     ends=ENDS,
     limits: FeasibilityLimits = FEASIBILITY_LIMITS,
     scripts: dict | None = None,
+    wind_source: str = "measured",
+    wind_age: float = 0.0,
 ) -> Prediction:
     """The rest of the flight from `est` (monitor.estimate) at environment time
-    t_env (s), at each end; see the module docstring."""
+    t_env (s), at each end; see the module docstring. wind_source says where
+    env's wind came from (a key of WIND_SOURCES) and wind_age how old the last
+    measured wind is (s, inf for none), for the warning."""
     t_start = time.perf_counter()
     home = mission.home if mission is not None else env.site.gps
     flying = est["airborne"]
@@ -248,9 +272,14 @@ def forward_prediction(
         courses["leg"] = float(np.arctan2(legs[i].x - est["x"], legs[i].y - est["y"]))
         leg_info = dict(leg_item=int(legs[i].item), leg_kind=type(legs[i]).__name__,
                         leg_distance=float(np.hypot(legs[i].x - est["x"], legs[i].y - est["y"])))  # fmt: skip
-    best = best_airspeeds(model, float(e["rho"]), float(e["T"]), mass, est["wind_e"] if np.isfinite(est["wind_e"])
-                          else 0.0, est["wind_n"] if np.isfinite(est["wind_n"]) else 0.0, courses,
+    measured_now = bool(np.isfinite(est["wind_e"]) and np.isfinite(est["wind_n"]))
+    wind_e, wind_n = (est["wind_e"], est["wind_n"]) if measured_now else (float(e["wind_e"]), float(e["wind_n"]))
+    best = best_airspeeds(model, float(e["rho"]), float(e["T"]), mass, wind_e, wind_n, courses,
                           settings.airspeed_scale) | leg_info  # fmt: skip
+    warning, wind = wind_warning(wind_source, wind_age, measured_now)
+    if warning:
+        alarms.append(warning)
+    best["wind"] = "" if measured_now else wind
     lk = summary[summary.end == "likely"]
     if len(lk):
         r = lk.iloc[0]
@@ -263,4 +292,4 @@ def forward_prediction(
         for row in nxt.itertuples():
             if not row.ok:
                 alarms.append(f"leg {row.leg} ({row.kind}, item {row.item}): {row.problems}")
-    return Prediction(summary, legs_df, best, track, plan, alarms, est["t"], time.perf_counter() - t_start)
+    return Prediction(summary, legs_df, best, track, plan, alarms, est["t"], time.perf_counter() - t_start, wind=wind)
