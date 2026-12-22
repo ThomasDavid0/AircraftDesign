@@ -9,7 +9,7 @@ dependencies = [
     "loguru>=0.7",
     "numpy>=2.0",
     "pandas>=2.3.2",
-    "pfc-geometry>=0.2.20",
+    "pfc-geometry>=0.2.25",
     "plotly>=6.0",
     "python-dotenv>=1.0",
     "scipy>=1.16.2",
@@ -19,9 +19,9 @@ dependencies = [
 [project.optional-dependencies]
 examples = ["marimo>=0.20"]
 # PyFlightCoach (packages/, as git submodules); flightdata needs pandas 3
-flight = ["flightdata[dataflash]>=0.3.10", "ardupilot-log-reader[pymavlink]>=0.4.2"]
+flight = ["flightdata[dataflash]>=0.3.11", "ardupilot-log-reader[pymavlink]>=0.4.2"]
 # the mission simulator; its environment and output are flightdata and geometry
-# types (Air.isa and WindModel.table are unreleased: see the note below)
+# types (Air.isa, WindModel.table)
 mission = [
     "pvlib>=0.16.1",
     "acdesign[flight]",
