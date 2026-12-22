@@ -104,7 +104,11 @@ def _get(url: str, params: dict, timeout: float = 30.0, retries: int = 2) -> dic
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:  # the API says why
             reason = e.read().decode(errors="replace")
-            raise RuntimeError(f"Open-Meteo refused the request ({e.code}): {reason}") from e
+            if e.code != 429 and e.code < 500:
+                raise RuntimeError(f"Open-Meteo refused the request ({e.code}): {reason}") from e
+            if i == retries:  # busy or down: a failed download, so a cached forecast will do
+                raise ConnectionError(f"Open-Meteo is not answering ({e.code}): {reason}") from e
+            time.sleep(2.0 * (i + 1))
         except (urllib.error.URLError, TimeoutError, OSError):
             if i == retries:
                 raise
@@ -120,7 +124,7 @@ def _request(kind: str, site: Site, start: pd.Timestamp, end: pd.Timestamp, mode
     surface = ENSEMBLE_SURFACE_VARS if kind == "ensemble" else SURFACE_VARS
     p = dict(latitude=f"{site.lat:.4f}", longitude=f"{site.lon:.4f}", elevation=f"{site.alt:.0f}",
              hourly=",".join(_hourly_names(levels, surface)), wind_speed_unit="ms", timezone="UTC",
-             start_date=f"{start:%Y-%m-%d}", end_date=f"{end:%Y-%m-%d}")  # fmt: skip
+             start_date=f"{start:%Y-%m-%d}", end_date=f"{end.ceil('h'):%Y-%m-%d}")  # fmt: skip
     if model:
         p["models"] = model
     return p
@@ -171,6 +175,7 @@ def get_forecast(
     folder: Path | str | None = None,
     max_age: float = 3 * 3600.0,
     offline: bool = False,
+    ahead: float = 0.0,
 ) -> Forecast:
     """The forecast of `kind` ("forecast", "ensemble" or "historical") for the
     site over [start, end] (times, UTC unless they carry a zone).
@@ -178,7 +183,9 @@ def get_forecast(
     A cached download covering the window is used if it is less than max_age
     seconds old (any age for "historical", which does not change), or offline,
     or when the download fails; otherwise it is downloaded and cached. How old
-    the forecast is gets logged either way.
+    the forecast is gets logged either way. A download goes `ahead` seconds past
+    `end`, so that its cached copy also covers a later window (a forecast
+    fetched the day before, used at the field with no internet).
     """
     if kind not in URLS:
         raise ValueError(f"kind is one of {', '.join(URLS)}, not {kind}")
@@ -195,7 +202,7 @@ def get_forecast(
         return Forecast.load(fresh[0].path if fresh else cached[0].path, site)
     if offline:
         raise FileNotFoundError(f"no cached {kind} forecast in {folder} covers {start} to {end} at {site.lat}, {site.lon}")
-    params = _request(kind, site, start, end, model, levels)
+    params = _request(kind, site, start, end + pd.Timedelta(seconds=ahead), model, levels)
     try:
         raw = _get(URLS[kind], params)
     except (urllib.error.URLError, TimeoutError, OSError) as e:

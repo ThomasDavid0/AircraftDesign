@@ -3,6 +3,8 @@ site, 10-11 February 2026 from the historical forecast archive; weather data by
 Open-Meteo.com, CC BY 4.0) read offline into the environment."""
 
 import copy
+import io
+import json
 import shutil
 import urllib.error
 from pathlib import Path
@@ -102,6 +104,47 @@ def test_falls_back_to_the_cache_when_the_download_fails(tmp_path, monkeypatch):
         p.write_text(raw)
     g = fc.get_forecast(SITE, "2026-02-10", "2026-02-11", kind="forecast", folder=tmp_path, max_age=0)
     assert "old" in g.describe() and g.age() > 0
+
+
+def test_a_busy_server_is_a_failed_download(monkeypatch):
+    """429 and 5xx answers are tried again, then count as a failed download (so
+    a cached forecast is used); a refused request says why."""
+    calls = []
+
+    def answer(code):
+        def urlopen(req, timeout):
+            calls.append(code)
+            raise urllib.error.HTTPError(req.full_url, code, "", {}, io.BytesIO(b"why"))
+        return urlopen
+
+    monkeypatch.setattr(fc.time, "sleep", lambda s: None)
+    monkeypatch.setattr(fc.urllib.request, "urlopen", answer(503))
+    with pytest.raises(ConnectionError, match="503"):
+        fc._get("http://x", {}, retries=2)
+    assert len(calls) == 3
+    monkeypatch.setattr(fc.urllib.request, "urlopen", answer(400))
+    with pytest.raises(RuntimeError, match="why"):
+        fc._get("http://x", {})
+
+
+def test_a_download_covers_the_last_hour_and_goes_ahead():
+    p = fc._request("forecast", SITE, pd.Timestamp("2026-02-10 01:00"), pd.Timestamp("2026-02-10 23:30"), None, (600,))
+    assert (p["start_date"], p["end_date"]) == ("2026-02-10", "2026-02-11")  # to 23:30: midnight is needed
+
+
+def test_fetched_the_day_before_it_covers_the_flight_offline(tmp_path, monkeypatch):
+    raw = json.loads(next(DATA.glob("*.json")).read_text())
+    asked = {}
+
+    def get(url, params, **k):
+        asked.update(params)
+        return copy.deepcopy(raw)
+
+    monkeypatch.setattr(fc, "_get", get)
+    fc.get_forecast(SITE, "2026-02-10", "2026-02-10 12:00", folder=tmp_path, ahead=86400.0)
+    assert asked["end_date"] == "2026-02-11"
+    g = fc.get_forecast(SITE, "2026-02-10 06:00", "2026-02-11 12:00", folder=tmp_path, offline=True)
+    assert g.members == 1
 
 
 def test_levels_follow_the_ground():
