@@ -151,7 +151,7 @@ def _cached(folder: Path, kind: str, site: Site, start: pd.Timestamp, end: pd.Ti
     out = []
     for p in folder.glob(f"{kind}_{model or 'best'}_*.json"):
         try:
-            meta = json.loads(p.read_text())["acdesign"]
+            meta = json.loads(p.read_text(encoding="utf-8"))["acdesign"]
         except (OSError, ValueError, KeyError):
             continue
         same_site = abs(meta["lat"] - site.lat) < 1e-3 and abs(meta["lon"] - site.lon) < 1e-3
@@ -215,7 +215,7 @@ def get_forecast(
                            start=str(hours[0].tz_localize("UTC")), end=str(hours[-1].tz_localize("UTC")),
                            levels=list(levels), fetched=str(now), url=URLS[kind], params=params)  # fmt: skip
     path = folder / _cache_name(kind, site, start, end, model, now)
-    path.write_text(json.dumps(raw))
+    path.write_text(json.dumps(raw), encoding="utf-8")
     logger.info(f"{kind} forecast saved to {path}")
     return Forecast.load(path, site)
 
@@ -290,7 +290,7 @@ class Forecast:
 
     @staticmethod
     def load(path: Path | str, site: Site | None = None) -> Forecast:
-        raw = json.loads(Path(path).read_text())
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
         m = raw.get("acdesign", {})
         if site is None:
             site = Site(m["lat"], m["lon"], m.get("alt", 0.0))

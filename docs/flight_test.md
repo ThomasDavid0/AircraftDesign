@@ -2,45 +2,64 @@
 
 How to go from an aircraft's dimensions to a performance model checked in flight,
 with MACE2 as the example. [live.md](live.md) has the laptop set-up and the live page.
-All commands run from the repository root, and after the set-up only the forecast
-needs the internet.
+All commands run from the repository root, and are the same in PowerShell on Windows and
+in a Linux shell, except `<LAT,LON,ALT>` and the dates and times, which are yours to fill in.
+
+**Where things go.** The repository is public, so the real dimensions, weights, sites, logs and
+fitted models stay out of it: they live in `local/mace2/`, which git ignores. Only placeholders
+are committed. Back that folder up yourself, and copy it to the field laptop (a USB stick or a
+private drive), as `git pull` will not bring it.
+
+## 0. Set up and rehearse
+
+Set up the laptop as in [live.md](live.md#setting-up), then try everything at the desk on
+made-up flights. This makes the working folder, a mission, and two invented flights:
 
 ```sh
-AC=examples/solar_plane/mace2/mace2_aircraft.json     # on Windows PowerShell: $AC = "examples/..."
+uv run python examples/solar_plane/mace2/mace2_as_built.py --init
+uv run python examples/solar_plane/mace2/mace2_as_built.py
+uv run acdesign-cards local/mace2/mace2_aircraft.json "--home=52.0,-1.0,100" --waypoints local/rehearsal/calibration.waypoints --out local/rehearsal/card.md
+uv run acdesign-rehearse local/mace2/mace2_aircraft.json local/rehearsal/calibration.waypoints --out local/rehearsal
+uv run acdesign-live --aircraft local/mace2/mace2_aircraft.json --waypoints local/rehearsal/calibration.waypoints --replay local/rehearsal/rehearsal_powered.tlog --speed 10
+uv run acdesign-fit local/mace2/mace2_aircraft.json local/rehearsal/rehearsal_powered.tlog local/rehearsal/rehearsal_glides.tlog --out local/rehearsal/fit
 ```
+
+The live page is at <http://127.0.0.1:8050>; Ctrl-C stops it. `acdesign-rehearse` prints how its
+invented aircraft differs from the model, and the fit's report should find about that: 1.15 times
+the drag, an overall efficiency of 0.5 and an airspeed scale of 1.05.
 
 ## 1. The aircraft's dimensions
 
-Put the measured values in `examples/solar_plane/mace2/mace2_as_built.toml`, add each
-section to `confirmed` as it is checked, then make the model (needs AVL, so do this
-before going to the field):
+Put the measured values in `local/mace2/mace2_as_built.toml` (made by `--init` above), add each
+section to `confirmed` as it is checked, then make the model again:
 
 ```sh
 uv run python examples/solar_plane/mace2/mace2_as_built.py
 ```
 
 Weigh the aircraft ready to fly: drag and stall speed both follow the mass.
-Commit the result, so the field laptop gets it with `git pull`.
 
 ## 2. The test card and calibration mission
 
 ```sh
-uv run acdesign-cards $AC --home 52.0,-1.0,100 --course 240 --waypoints calibration.waypoints --out card.md
+uv run acdesign-cards local/mace2/mace2_aircraft.json "--home=<LAT,LON,ALT>" --course 240 --waypoints local/mace2/calibration.waypoints --out local/mace2/card.md
 ```
 
 `--home` is the field (latitude, longitude, metres above sea level), `--course` the
 direction of the legs: into the wind. `--leg`, `--height` and `--laps` fit it to the airspace.
+Keep the quotes and the `=`: PowerShell splits the numbers without them, and a southern
+latitude would read as an option.
 Look at the mission in Mission Planner against the field's boundaries.
 
 ## 3. The day before, with internet
 
 ```sh
-uv run acdesign-check $AC --waypoints calibration.waypoints --params mace2.param --launch "2027-01-05 11:00" --timezone Europe/London --fetch
+uv run acdesign-check local/mace2/mace2_aircraft.json --waypoints local/mace2/calibration.waypoints --params local/mace2/mace2.param --launch "2027-01-05 11:00" --timezone Europe/London --fetch
 ```
 
 `mace2.param` is the parameter list saved from Mission Planner. This says whether the
 laptop is ready, what is still a placeholder, and whether the model can fly the
-mission in the forecast wind. `--fetch` leaves the forecast on the laptop: run it again
+mission in the forecast wind. `--fetch` sends the field's position to Open-Meteo and leaves the forecast on the laptop: run it again
 without `--fetch` at the field.
 
 Check on the autopilot:
@@ -53,7 +72,13 @@ Check on the autopilot:
 
 ## 4. The flights
 
-Run the live tool from before takeoff, with `--record` (live.md). Test flights go best in calm
+Run the live tool from before takeoff ([live.md](live.md#connecting-to-the-telemetry) has the
+Mission Planner side):
+
+```sh
+uv run acdesign-live --aircraft local/mace2/mace2_aircraft.json --waypoints local/mace2/calibration.waypoints --listen udpin:0.0.0.0:14555 --record local/mace2/logs/flight2.tlog
+```
+ Test flights go best in calm
 air early or late in the day: rising air is the largest scatter in the results.
 
 | Flight | What to fly | What it gives |
@@ -71,13 +96,13 @@ power: MACE0 needed about 1.5 times its prediction.
 ## 5. After each flight
 
 ```sh
-uv run acdesign-fit $AC flight2.bin flight3.bin --check flight4.bin
+uv run acdesign-fit local/mace2/mace2_aircraft.json local/mace2/logs/flight2.bin local/mace2/logs/flight3.bin --check local/mace2/logs/flight4.bin
 ```
 
 It takes `.bin` logs, or the `.tlog` from the laptop for a first look. It writes a new folder in
-`flight_test_data/` next to the aircraft file: `report.md`, `charts.html`, the fitted models and an
-`aircraft.json` for the live tool. The repository ignores that folder: it is public, and the logs
-and what is fitted to them are work data.
+`local/mace2/flight_test_data/`: `report.md`, `charts.html`, the fitted models and an
+`aircraft.json` for the live tool. The powered legs alone are not enough: the fit needs the glides to tell the drag from the
+propulsion.
 
 - `--check` logs take no part in the fit, so they test it. Keep one back.
 - `--freewheeling LOG` leaves out the glides of a flight whose prop did not fold.
@@ -99,8 +124,9 @@ enough folded-prop glides at several airspeeds, `--use flight` takes the fitted 
 Use the fitted aircraft file from here on, for the check, the live page and the plan:
 
 ```sh
-uv run python examples/february/february_plan.py --aircraft examples/solar_plane/mace2/flight_test_data/fit_DATE_TIME/aircraft.json
+uv run python examples/february/february_plan.py --aircraft local/mace2/flight_test_data/fit_DATE_TIME/aircraft.json "--site=<LAT,LON,ALT>" --timezone America/Santiago
 ```
 
-The site in that script is still a stand-in: change `SITE` and `STATION` once they are known.
-Outputs of a model fitted to logs go next to the aircraft file, not into the repository.
+Without `--site` it plans for the stand-in site. The station keeps its place and its height
+relative to home (2000 m above); change `STATION` in the script once the real one is known. The
+plan goes next to the aircraft file, so it stays out of the repository too.

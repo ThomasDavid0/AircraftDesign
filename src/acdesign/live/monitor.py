@@ -103,7 +103,7 @@ class Aircraft:
         import json
 
         path = Path(path)
-        c = json.loads(path.read_text())
+        c = json.loads(path.read_text(encoding="utf-8"))
         rel = lambda p: p if Path(p).is_absolute() else path.parent / p  # noqa: E731
         model = PerformanceModel.load(rel(c["model"]))
         b = dict(c.get("battery", {}))

@@ -13,7 +13,7 @@ estimated from the wind triangle, then circles, which give the headings across
 the legs. The glides are not in it: a mission can't stop the motor, so they are
 flown by hand on the same legs.
 
-    acdesign-cards aircraft.json --home 52.0,-1.0,100 --waypoints calibration.waypoints
+    acdesign-cards aircraft.json "--home=52.0,-1.0,100" --waypoints calibration.waypoints
 """
 
 from __future__ import annotations
@@ -189,7 +189,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="acdesign-cards", description="Test airspeeds and a calibration mission")
     ap.add_argument("aircraft", type=Path, help="aircraft file")
     ap.add_argument("--home", type=parse_home, metavar="LAT,LON,ALT", help="the field; its altitude is used for the card. "
-                    "Write --home=-22.9,... for a southern latitude")  # fmt: skip
+                    'Write "--home=-22.9,..." with the = and quotes')  # fmt: skip
     ap.add_argument("--altitude", type=float, help="m above sea level of the test height (default: home + --height, or 0)")
     ap.add_argument("--waypoints", type=Path, help="write the calibration mission here (needs --home)")
     ap.add_argument("--height", type=float, default=100.0, help="mission height above home, m")
@@ -200,6 +200,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.waypoints and not a.home:
         ap.error("--waypoints needs --home")
+    for f in (a.waypoints, a.out):
+        if f:
+            f.parent.mkdir(parents=True, exist_ok=True)
     ac = Aircraft.from_json(a.aircraft)
     alt = a.altitude if a.altitude is not None else (float(a.home.alt[0]) + a.height if a.home else 0.0)
     s = CardSettings(altitude=alt)
@@ -221,7 +224,7 @@ def main(argv=None):
         if len(bad):
             text += f"\n**The model does not complete it:** {', '.join(f'{e}: {r}' for e, r in bad.reason.items())}.\n"
     if a.out:
-        a.out.write_text(text)
+        a.out.write_text(text, encoding="utf-8")
         print(f"written {a.out}")
     else:
         print(text)

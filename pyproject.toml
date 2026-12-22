@@ -37,6 +37,7 @@ acdesign-live = "acdesign.live.app:main"
 acdesign-cards = "acdesign.flighttest.cards:main"
 acdesign-check = "acdesign.flighttest.check:main"
 acdesign-fit = "acdesign.flighttest.fit:main"
+acdesign-rehearse = "acdesign.flighttest.rehearse:main"
 
 [build-system]
 requires = ["hatchling"]

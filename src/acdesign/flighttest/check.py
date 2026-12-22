@@ -47,7 +47,7 @@ def read_params(path: Path | str) -> dict[str, float]:
     """ArduPilot parameters as Mission Planner saves them: NAME,VALUE a line (or
     separated by spaces), # starting a comment."""
     out = {}
-    for i, line in enumerate(Path(path).read_text().splitlines(), 1):
+    for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         f = line.split("#")[0].replace(",", " ").split()
         if not f:
             continue

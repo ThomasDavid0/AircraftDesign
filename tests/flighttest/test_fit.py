@@ -92,7 +92,7 @@ def test_outputs_load_in_the_live_tool(ac, fitted, tmp_path):
     new = Aircraft.from_json(tmp_path / "aircraft.json")
     assert new.model.name == "MACE2 hybrid" and new.model.solar.area == approx(ac.model.solar.area)
     assert new.battery.resistance == approx(0.04, abs=0.003) and new.props == ac.props
-    assert "placeholders" in (tmp_path / "report.md").read_text()
+    assert "placeholders" in (tmp_path / "report.md").read_text(encoding="utf-8")
     assert PerformanceModel.load(tmp_path / "model_flight.json").source["glide_windows"] >= 30
 
 
@@ -109,4 +109,4 @@ def test_the_command_reads_a_tlog(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "| SITL plane | powered |" in out and "rejected" in out and "no new aircraft file" in out
     assert not (tmp_path / "aircraft.json").exists()
-    assert json.loads(sitl.read_text())["model"] == "sitl_plane_model.json"
+    assert json.loads(sitl.read_text(encoding="utf-8"))["model"] == "sitl_plane_model.json"

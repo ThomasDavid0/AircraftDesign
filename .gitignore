@@ -159,6 +159,13 @@ __marimo__/
 # SITL logs: regenerate with examples/sitl/sitl_calibration_flight.py
 examples/sitl/logs/
 
-# Flight logs and what is fitted to them are work data: this repository is public
+# This repository is public. Real dimensions, test sites, logs and what is fitted
+# to them are work data: they live in local/ (docs/flight_test.md)
+/local/
 flight_test_data/
 *.tlog
+*.tlog.raw
+*.rlog
+*.[bB][iI][nN]
+*.param
+*.parm

@@ -25,13 +25,13 @@ draws the model's parts and the days.
     python examples/february/february_plan.py            # base plan, Monte Carlo, optimised plan
     python examples/february/february_plan.py --n 100 --no-optimise
     python examples/february/february_plan.py --offline  # cached forecasts only
-    python examples/february/february_plan.py --aircraft examples/solar_plane/mace2/mace2_aircraft.json
+    python examples/february/february_plan.py --aircraft local/mace2/mace2_aircraft.json "--site=LAT,LON,ALT"
     python examples/february/february_plan.py --forecast FILE --day 2026-02-10  # one cached forecast
 
 Outputs (results markdown, the plans as .waypoints with the pattern noted) go
-to this folder for the predicted model, and to MACE0's flight_test_data
-(excluded from the repository) for the hybrid model, as it is derived from the
-logs.
+to this folder for MACE0's predicted model, to MACE0's flight_test_data
+(excluded from the repository) for its hybrid model, as it is derived from the
+logs, and to a flight_test_data next to the file for an --aircraft.
 """
 
 from __future__ import annotations
@@ -83,10 +83,19 @@ class Plan:
 
     def bounds(self) -> dict:
         return dict(launch=(8.0, 14.0), eas_climb=(10.5, 15.0), eas_transit=(10.5, 16.0), eas_pattern=(10.5, 15.0),
-                    radius=(80.0, 400.0), top=(STATION_HEIGHT, 7000.0), climb_at=(0.0, 1.0))  # fmt: skip
+                    radius=(80.0, 400.0), top=(STATION_HEIGHT, STATION_HEIGHT + 1000.0), climb_at=(0.0, 1.0))  # fmt: skip
 
 
-def plan_legs(p: Plan, ground: float = SITE.alt) -> list:
+def set_site(text: str, timezone: str):
+    """Plan for another site: the station keeps its place and height relative to home."""
+    global SITE, STATION_HEIGHT
+    lat, lon, alt = (float(v) for v in text.split(","))
+    STATION_HEIGHT = alt + (STATION_HEIGHT - SITE.alt)
+    SITE = Site(lat, lon, alt, timezone, "campaign")
+
+
+def plan_legs(p: Plan, ground: float | None = None) -> list:
+    ground = SITE.alt if ground is None else ground
     x, y = STATION
     first = STATION_TIME * p.climb_at
     legs = [
@@ -120,18 +129,18 @@ def plan_legs(p: Plan, ground: float = SITE.alt) -> list:
 
 def aircraft(predicted: bool = False, path: Path | None = None) -> tuple[PerformanceModel, Battery, str, Path]:
     """(model, battery, tag for the output files, output folder): MACE0, or the
-    aircraft of an aircraft file (acdesign-live's). A model fitted to logs is
-    work data, so its outputs stay out of the repository."""
+    aircraft of an aircraft file (acdesign-live's). An aircraft file and models
+    fitted to logs are work data, so their outputs stay out of the repository."""
     if path is not None:
         from acdesign.live import Aircraft
 
         ac = Aircraft.from_json(path)
         model = ac.model if ac.mass is None else replace(ac.model, mass=ac.mass)
-        fitted = model.source.get("kind") != "prediction"
-        folder = path.resolve().parent if "flight_test_data" in path.resolve().parts else path.resolve().parent / "flight_test_data"
+        here = path.resolve().parent
+        folder = here if "flight_test_data" in here.parts else here / "flight_test_data"
         if ac.unconfirmed:
             print(f"{model.name}: still placeholders: {', '.join(ac.unconfirmed)}")
-        return model, ac.battery, model.name.lower().replace(" ", "_"), folder if fitted else HERE
+        return model, ac.battery, model.name.lower().replace(" ", "_"), folder
     from mace0_model import OUT, SOLAR, predicted_model
 
     hybrid = OUT / "mace0_hybrid.json"
@@ -214,7 +223,7 @@ def robust_objective(pool: MonteCarloPool, members: list[int], q: float = 10.0):
     return f
 
 
-def write_waypoints(p: Plan, path: Path, ground: float = SITE.alt, day: str = DAY):
+def write_waypoints(p: Plan, path: Path, ground: float | None = None, day: str = DAY):
     """The plan as a Mission Planner file: the patterns as timed loiters (a Lua
     script would fly them), noted in a text file next to it."""
     import geometry as g
@@ -223,6 +232,7 @@ def write_waypoints(p: Plan, path: Path, ground: float = SITE.alt, day: str = DA
         DO_CHANGE_SPEED, LAND, LOITER_TIME, LOITER_TO_ALT, TAKEOFF, WAYPOINT, Mission, MissionItem,
     )  # fmt: skip
 
+    ground = SITE.alt if ground is None else ground
     home = g.GPS(SITE.lat, SITE.lon, ground)
 
     def ll(x, y):
@@ -251,7 +261,8 @@ def write_waypoints(p: Plan, path: Path, ground: float = SITE.alt, day: str = DA
         elif isinstance(leg, Land):
             items.append(MissionItem(seq, LAND, rel, (0, 0, 0, 0), SITE.lat, SITE.lon, 0))
     Mission(home, items, path.stem).to_waypoints(path)
-    path.with_suffix(".txt").write_text(f"{path.name}: launch {p.launch:.2f} h local on {day}\n" + "\n".join(notes) + "\n")
+    path.with_suffix(".txt").write_text(
+        f"{path.name}: launch {p.launch:.2f} h local on {day}\n" + "\n".join(notes) + "\n", encoding="utf-8")  # fmt: skip
 
 
 # --- the report ------------------------------------------------------------------------------
@@ -282,6 +293,9 @@ def main():
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--predicted", action="store_true", help="the predicted MACE0 model even if the hybrid is there")
     ap.add_argument("--aircraft", type=Path, help="an aircraft file (acdesign-live's) to plan for instead of MACE0")
+    ap.add_argument("--site", metavar="LAT,LON,ALT", help="the site (degrees, m above sea level) instead of the stand-in; "
+                    "needs --aircraft, so that the plan is not written into the repository")  # fmt: skip
+    ap.add_argument("--timezone", default=SITE.tz, help="of --site")
     ap.add_argument("--forecast", type=Path, help="a cached forecast file for the site, instead of the weather above")
     ap.add_argument("--day", default=DAY, help="the day flown, with --forecast")
     ap.add_argument("--no-optimise", action="store_true")
@@ -292,6 +306,10 @@ def main():
     args = ap.parse_args()
     pd.set_option("display.width", 250)
 
+    if args.site:
+        if not args.aircraft:
+            ap.error("--site needs --aircraft")
+        set_site(args.site, args.timezone)
     if args.day != DAY and not args.forecast:
         ap.error("--day needs --forecast")
     model, battery, tag, out_dir = aircraft(args.predicted, args.aircraft)
@@ -306,14 +324,14 @@ def main():
     wsum = fc.summary(start + pd.Timedelta(hours=10.0 - DAY_START), 3 * 3600)
     print(f"weather 10:00-13:00 local over {fc.members} members:\n{wsum.drop(columns='member').describe().round(2)}")
     if out_dir != HERE:
-        print(f"model fitted to logs: outputs go to {out_dir}, which the repository ignores")
+        print(f"work data: outputs go to {out_dir}, which the repository ignores")
 
-    report = [f"# February plan at the stand-in site ({model.name})", "",
+    report = [f"# February plan at the {SITE.name} site ({model.name})", "",
               f"{model.name}, {battery.name}, reserve {battery.reserve:.0%}. Weather: {fc.describe()}; feasibility "
               f"in the median of the members (air {median.forecast['temperature_offset']:+.1f} K warmer than the ISA).",
               "", "Weather data by Open-Meteo.com (CC BY 4.0).", ""]  # fmt: skip
     results = {}
-    plans = {"base": Plan()}
+    plans = {"base": Plan(top=STATION_HEIGHT)}
     for label in ("base", "optimised"):
         if label == "optimised":
             if args.no_optimise:
@@ -355,7 +373,7 @@ def main():
                    f"and the weather drawn from the {fc.members} members:", "", mc.to_markdown(), ""]  # fmt: skip
         write_waypoints(p, out_dir / f"february_{label}_{tag}.waypoints", day=args.day)
     path = out_dir / f"february_plan_{tag}.md"
-    path.write_text("\n".join(report))
+    path.write_text("\n".join(report), encoding="utf-8")
     print(f"\nwritten: {path}")
     return results, plans
 

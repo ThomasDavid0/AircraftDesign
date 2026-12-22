@@ -1,18 +1,23 @@
 """MACE2 as built: from its dimensions to the files the flight-test tools load.
 
-Reads mace2_as_built.toml (measured dimensions, or placeholders until they are
-confirmed), runs the fast airspeed sweeps (one coarse AVL run each, a few
-seconds in all) at sea level, 4000 m and 6000 m, and writes next to this script:
+This repository is public, so the mace2_as_built.toml next to this script only
+ever holds placeholders. The real dimensions go in a copy in local/mace2/, which
+git ignores:
+
+    uv run python examples/solar_plane/mace2/mace2_as_built.py --init   # once: makes the copy
+    uv run python examples/solar_plane/mace2/mace2_as_built.py          # after each change to it
+
+Without the copy (or with --placeholders) the placeholders are used. It runs the
+fast airspeed sweeps (one coarse AVL run each, a few seconds in all) at sea
+level, 4000 m and 6000 m, and writes next to the dimensions it read:
 
 - mace2_predicted.json: the performance model (PerformanceModel), prediction only;
 - mace2_aircraft.json: the aircraft file for acdesign-live, acdesign-check,
   acdesign-cards and acdesign-fit, naming the sections not yet confirmed.
 
-    uv run python examples/solar_plane/mace2/mace2_as_built.py [--check]
-
 --check writes nothing, and fails if the committed files do not match the
-dimensions. Needs AVL (AVL_PROGRAM in .env); the field laptop does not, as it
-only loads the files.
+committed placeholders. Needs AVL (the repository's own on Linux and Windows, or
+AVL_PROGRAM); the tools that load the files do not.
 """
 
 import argparse
@@ -39,8 +44,9 @@ from mace2_design import INCH, Mace2, Mace2Design, _airfoils, assemble, propulsi
 
 HERE = Path(__file__).parent
 DIMENSIONS = HERE / "mace2_as_built.toml"
-MODEL = HERE / "mace2_predicted.json"
-AIRCRAFT = HERE / "mace2_aircraft.json"
+LOCAL = HERE.parents[2] / "local" / "mace2" / DIMENSIONS.name  # the real ones, ignored by git
+MODEL = "mace2_predicted.json"
+AIRCRAFT = "mace2_aircraft.json"
 SECTIONS = ("wing", "tail", "bodies", "mass", "propulsion", "solar", "battery", "autopilot")
 # Sweeps: altitude (m) and true airspeeds (m/s), about the same EAS range at each
 SWEEPS = {0: (7.0, 26.0), 4000: (8.5, 30.0), 6000: (9.5, 34.0)}
@@ -50,10 +56,13 @@ AVIONICS_POWER = 12.0
 
 
 def read_dimensions(path: Path = DIMENSIONS) -> dict:
-    c = tomllib.loads(path.read_text())
+    c = tomllib.loads(path.read_text(encoding="utf-8"))
     unknown = set(c["confirmed"]) - set(SECTIONS)
     if unknown:
         raise ValueError(f"{path.name}: confirmed has {', '.join(sorted(unknown))}; the sections are {', '.join(SECTIONS)}")
+    if c["confirmed"] and path.resolve() == DIMENSIONS.resolve():
+        raise ValueError(f"{path.name} is in a public repository and holds placeholders only: run with --init and put the "
+                         f"confirmed dimensions in {LOCAL}")  # fmt: skip
     return c
 
 
@@ -113,7 +122,7 @@ def predicted_model(c: dict) -> PerformanceModel:
 def aircraft_file(c: dict) -> dict:
     p, b = c["propulsion"], c["battery"]
     return dict(
-        model=MODEL.name,
+        model=MODEL,
         mass=c["mass"]["takeoff"],
         battery=dict(cells=b["cells"], capacity=b["capacity"], resistance=b["resistance"], chemistry=b["chemistry"],
                      reserve=b["reserve"], name=f"MACE2 {b['cells']}S {b['capacity']} Ah"),  # fmt: skip
@@ -138,9 +147,23 @@ def _close(a, b) -> bool:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--check", action="store_true", help="write nothing; fail if the committed files are out of date")
+    which = ap.add_mutually_exclusive_group()
+    which.add_argument("--init", action="store_true", help=f"copy the placeholders to {LOCAL}, to be filled in")
+    which.add_argument("--placeholders", action="store_true", help="use the committed placeholders even if the local copy is there")
+    which.add_argument("--check", action="store_true", help="write nothing; fail if the committed files are out of date")
     a = ap.parse_args(argv)
-    c = read_dimensions()
+    if a.init:
+        if LOCAL.exists():
+            ap.error(f"{LOCAL} is already there: edit it")
+        LOCAL.parent.mkdir(parents=True, exist_ok=True)
+        text = DIMENSIONS.read_text(encoding="utf-8")
+        head = "# MACE2's real dimensions. Work data: git ignores this folder, keep it that way.\n"
+        LOCAL.write_text(head + text[text.index("# When a section") :], encoding="utf-8")
+        print(f"written {LOCAL}: fill it in, then run this again without --init")
+        return
+    path = DIMENSIONS if a.placeholders or a.check or not LOCAL.exists() else LOCAL
+    model_file, aircraft_json = path.with_name(MODEL), path.with_name(AIRCRAFT)
+    c = read_dimensions(path)
     logger.disable("acdesign")  # the sweeps' ends run outside the polar data on purpose; those points are dropped
     try:
         model = predicted_model(c)
@@ -148,14 +171,15 @@ def main(argv=None):
         logger.enable("acdesign")
     if a.check:
         with TemporaryDirectory() as tmp:
-            new = json.loads(model.save(Path(tmp) / "m.json").read_text())
-        same = MODEL.exists() and AIRCRAFT.exists() and _close(new, json.loads(MODEL.read_text())) and _close(
-            aircraft_file(c), json.loads(AIRCRAFT.read_text()))  # fmt: skip
-        print("up to date" if same else "out of date: run mace2_as_built.py")
+            new = json.loads(model.save(Path(tmp) / "m.json").read_text(encoding="utf-8"))
+        same = model_file.exists() and aircraft_json.exists() and _close(new, json.loads(model_file.read_text(encoding="utf-8"))) and _close(
+            aircraft_file(c), json.loads(aircraft_json.read_text(encoding="utf-8")))  # fmt: skip
+        print("up to date" if same else "out of date: run mace2_as_built.py --placeholders")
         sys.exit(0 if same else 1)
-    model.save(MODEL)
-    AIRCRAFT.write_text(json.dumps(aircraft_file(c), indent=2) + "\n")
-    print(f"written {MODEL.name} and {AIRCRAFT.name}: {model.mass} kg, S {model.S:.2f} m^2, CLmax {model.cl_max:.2f}")
+    model.save(model_file)
+    aircraft_json.write_text(json.dumps(aircraft_file(c), indent=2) + "\n", encoding="utf-8")
+    print(f"from {path}\nwritten {model_file.name} and {aircraft_json.name} next to it: {model.mass} kg, S {model.S:.2f} m^2, "
+          f"CLmax {model.cl_max:.2f}")  # fmt: skip
     if unconfirmed(c):
         print(f"still placeholders: {', '.join(unconfirmed(c))}")
 

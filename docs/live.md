@@ -77,7 +77,7 @@ After that it needs no internet: the page serves its own scripts.
 ### The aircraft file
 
 A small JSON file (paths relative to it). MACE2's is
-`examples/solar_plane/mace2/mace2_aircraft.json`, made from its dimensions, and
+`local/mace2/mace2_aircraft.json`, made from its dimensions, and
 `acdesign-fit` writes one with the model fitted to the logs
 ([flight_test.md](flight_test.md)). `examples/sitl/sitl_aircraft.json` is another:
 

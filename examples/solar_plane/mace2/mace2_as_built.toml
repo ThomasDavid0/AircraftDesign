@@ -1,12 +1,13 @@
-# MACE2 as built. Every tool for the flight tests starts from this file: after
-# changing it, run
+# MACE2 as built: PLACEHOLDERS ONLY. This repository is public, so the real
+# dimensions go in a copy that git ignores, local/mace2/mace2_as_built.toml:
 #
-#     uv run python examples/solar_plane/mace2/mace2_as_built.py
+#     uv run python examples/solar_plane/mace2/mace2_as_built.py --init
 #
-# PLACEHOLDERS (2026-12-22): the aircraft is between two design options. Until it
-# is measured, each number is halfway between options 1 and 2 of mace2_design.py.
-# When a section has been measured or confirmed, add its name to `confirmed`; the
-# tools say which sections are not.
+# The aircraft is between two design options: each number here is halfway
+# between options 1 and 2 of mace2_design.py (2026-12-22).
+#
+# When a section has been measured or confirmed, add its name to `confirmed`,
+# then run mace2_as_built.py again. The tools say which sections are not.
 
 confirmed = []  # e.g. ["wing", "tail", "mass"]
 

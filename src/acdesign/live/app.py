@@ -414,6 +414,8 @@ def make_app(monitor: LiveMonitor, refresh: float = 2.0):
 
 def build_source(args):
     if args.listen:
+        if args.record:
+            args.record.parent.mkdir(parents=True, exist_ok=True)
         return listen(args.listen, tlog=args.record)
     path = Path(args.replay)
     if path.suffix.lower() == ".tlog":

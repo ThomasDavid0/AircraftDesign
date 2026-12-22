@@ -2,6 +2,7 @@
 
 import json
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -120,7 +121,7 @@ def test_check_finds_broken_files_and_busy_ports(mission, tmp_path):
 
 def test_check_uses_a_cached_forecast(ac, tmp_path):
     """The forecast the live tool would find offline, for the flight's place and time."""
-    raw = json.loads(next(FORECASTS.glob("*.json")).read_text())
+    raw = json.loads(next(FORECASTS.glob("*.json")).read_text(encoding="utf-8"))
     raw["acdesign"]["kind"] = "forecast"
     site = Site(-22.95, -67.80, 4000.0, "UTC", "home")
     from acdesign.mission.forecast import _cache_name
@@ -166,14 +167,55 @@ def test_mace2_files_match_the_dimensions(tmp_path):
         sys.path.remove(str(FOLDER))
 
 
-def test_a_section_that_does_not_exist_is_refused(tmp_path):
-    sys.path.insert(0, str(FOLDER))
-    try:
-        import mace2_as_built as b
+@pytest.fixture
+def as_built(tmp_path, monkeypatch):
+    """The builder with its local folder in tmp_path."""
+    monkeypatch.syspath_prepend(str(FOLDER))
+    import mace2_as_built as b
 
-        p = tmp_path / "d.toml"
-        p.write_text(b.DIMENSIONS.read_text().replace("confirmed = []", 'confirmed = ["wings"]'))
-        with pytest.raises(ValueError, match="wings"):
-            b.read_dimensions(p)
-    finally:
-        sys.path.remove(str(FOLDER))
+    monkeypatch.setattr(b, "LOCAL", tmp_path / "local" / "mace2" / "mace2_as_built.toml")
+    return b
+
+
+def test_a_section_that_does_not_exist_is_refused(as_built, tmp_path):
+    p = tmp_path / "d.toml"
+    text = as_built.DIMENSIONS.read_text(encoding="utf-8")
+    p.write_text(text.replace("confirmed = []", 'confirmed = ["wings"]'), encoding="utf-8")
+    with pytest.raises(ValueError, match="wings"):
+        as_built.read_dimensions(p)
+
+
+def test_the_committed_dimensions_cannot_be_confirmed(as_built, tmp_path, monkeypatch):
+    p = tmp_path / "public.toml"
+    text = as_built.DIMENSIONS.read_text(encoding="utf-8")
+    p.write_text(text.replace("confirmed = []", 'confirmed = ["wing"]'), encoding="utf-8")
+    monkeypatch.setattr(as_built, "DIMENSIONS", p)
+    with pytest.raises(ValueError, match="public"):
+        as_built.read_dimensions(p)
+
+
+def test_real_dimensions_stay_in_the_local_folder(as_built, tmp_path):
+    if not has_avl(tmp_path):
+        pytest.skip("AVL not available (set AVL_PROGRAM)")
+    before = {f: f.read_bytes() for f in FOLDER.glob("mace2_*.json")}
+    as_built.main(["--init"])
+    with pytest.raises(SystemExit):  # never over the measured values
+        as_built.main(["--init"])
+    text = as_built.LOCAL.read_text(encoding="utf-8")
+    as_built.LOCAL.write_text(text.replace("confirmed = []", 'confirmed = ["wing"]'), encoding="utf-8")
+    as_built.main([])
+    ac = Aircraft.from_json(as_built.LOCAL.with_name("mace2_aircraft.json"))
+    assert "wing" not in ac.unconfirmed and "mass" in ac.unconfirmed
+    assert {f: f.read_bytes() for f in before} == before
+
+
+def test_git_ignores_the_work_data():
+    paths = ["local/mace2/mace2_as_built.toml", "examples/solar_plane/mace2/flight_test_data/fit/aircraft.json",
+             "flight2.bin", "00000012.BIN", "flight2.tlog", "mace2.param"]  # fmt: skip
+    try:
+        r = subprocess.run(["git", "check-ignore", *paths], cwd=ROOT, capture_output=True, text=True)
+    except FileNotFoundError:
+        pytest.skip("no git")
+    if r.returncode == 128:
+        pytest.skip("not a git checkout")
+    assert r.stdout.split() == paths

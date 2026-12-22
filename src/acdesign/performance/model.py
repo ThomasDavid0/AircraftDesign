@@ -359,12 +359,12 @@ class PerformanceModel:
 
     def save(self, path: Path | str) -> Path:
         path = Path(path)
-        path.write_text(json.dumps(self.to_dict(), separators=(",", ":"), default=_json_default))
+        path.write_text(json.dumps(self.to_dict(), separators=(",", ":"), default=_json_default), encoding="utf-8")
         return path
 
     @staticmethod
     def load(path: Path | str) -> "PerformanceModel":
-        return PerformanceModel.from_dict(json.loads(Path(path).read_text()))
+        return PerformanceModel.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 def _json_default(o):

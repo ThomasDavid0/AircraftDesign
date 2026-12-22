@@ -337,12 +337,12 @@ def write_outputs(r: FitResult, ac: Aircraft, aircraft_path: Path, out: Path, us
         raise ValueError(f"{out} already holds a report: give another folder")
     out.mkdir(parents=True, exist_ok=True)
     files = [out / "report.md", out / "charts.html"]
-    files[0].write_text(to_markdown(r, ac))
+    files[0].write_text(to_markdown(r, ac), encoding="utf-8")
     charts(r).write_html(files[1], include_plotlyjs=True)  # opens with no internet
     for k, m in r.models.items():
         files.append(m.save(out / f"model_{k}.json"))
     if use in r.models:
-        c = json.loads(aircraft_path.read_text())
+        c = json.loads(aircraft_path.read_text(encoding="utf-8"))
         c["model"] = f"model_{use}.json"
         c["mass"] = r.mass
         if c.get("waypoints") and not Path(c["waypoints"]).is_absolute():
@@ -350,7 +350,7 @@ def write_outputs(r: FitResult, ac: Aircraft, aircraft_path: Path, out: Path, us
         if r.resistance is not None:
             c.setdefault("battery", {})["resistance"] = round(r.resistance, 4)
         files.append(out / "aircraft.json")
-        files[-1].write_text(json.dumps(c, indent=2) + "\n")
+        files[-1].write_text(json.dumps(c, indent=2) + "\n", encoding="utf-8")
     return files
 
 
