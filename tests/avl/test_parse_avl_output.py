@@ -24,8 +24,8 @@ def test_parse_strip_forces():
 
 
 def test_strip_forces_from_older_avl(tmp_path):
-    """avl/avl.exe writes no Xle or Zle, and "c cl" for c_cl; the element forces
-    have the positions."""
+    """avl/avl.exe writes no Xle or Zle, "c cl" for c_cl and no centre of pressure
+    near zero lift; the element forces have the positions."""
     new = parse_strip_force_df(DATA / "strip_forces.out")
     strips, elements = [], []
     for line in (DATA / "strip_forces.out").read_text().splitlines():
@@ -36,12 +36,14 @@ def test_strip_forces_from_older_avl(tmp_path):
             elements += [f"    Xle = {words[1]}    Ave. Chord   = {words[4]}   Incidence  =    0.0000 deg",
                          f"    Yle = {words[2]}    Strip Width  =    0.1   Strip Area =    {words[5]}",
                          f"    Zle = {words[3]}    Strip Dihed. =    0.0000"]  # fmt: skip
-            line = " ".join(w for i, w in enumerate(words) if i not in (1, 3))
+            line = " ".join(w for i, w in enumerate(words) if i not in (1, 3, *([14] if words[0] == "7" else [])))
         strips.append(line)
     (tmp_path / "fs.out").write_text("\n".join(strips) + "\n")
     (tmp_path / "fe.out").write_text("\n".join(elements) + "\n")
     old = parse_strip_force_df(tmp_path / "fs.out")
     assert "Xle" not in old
+    assert old["C.P.x/c"].isna().sum() == 1
+    new.loc[new.j == 7, "C.P.x/c"] = float("nan")
     pd.testing.assert_frame_equal(with_strip_positions(old, tmp_path / "fe.out")[new.columns], new)
     with pytest.raises(ValueError, match="same strips"):
         with_strip_positions(old.iloc[1:], tmp_path / "fe.out")

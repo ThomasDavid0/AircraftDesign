@@ -90,6 +90,8 @@ def parse_strip_force_df(file: Path) -> pd.DataFrame:
             rows = []
             while True:
                 row = f.readline().strip().split()
+                if len(row) == len(columns) - 1 and row[0].isdigit() and columns[-1] == "C.P.x/c":
+                    row.append("nan")  # older AVL leaves it blank near zero lift
                 if len(row) == len(columns):
                     rows.append([float(v) for v in row])
                 else:
