@@ -164,14 +164,14 @@ def flight_state(source, setup: LogSetup = LogSetup(), rate: float = 10.0, fligh
 
     put("throttle", "ctun_throttle", required=False)  # %
 
-    for name, insts in (("prop", setup.propulsion_batteries), ("solar", setup.solar_batteries)):
+    for out, insts in (("prop", setup.propulsion_batteries), ("solar", setup.solar_batteries)):
         power = np.zeros_like(t)
         for i in insts:
             v, c = col("battery_voltage", i, False), col("battery_current", i, False)
             if v is None or c is None:
                 raise ValueError(f"{name}: no battery monitor instance {i}")
             power += _interp(src, v * c, t)
-        s[f"power_{name}"] = power
+        s[f"power_{out}"] = power
     put("voltage", "battery_voltage", setup.propulsion_batteries[0])
     s["current"] = sum(_interp(src, col("battery_current", i), t) for i in setup.propulsion_batteries)
     energies = [col("battery_totalenergy", i, False) for i in setup.propulsion_batteries]
