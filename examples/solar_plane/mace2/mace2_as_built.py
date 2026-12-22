@@ -53,6 +53,7 @@ SWEEPS = {0: (7.0, 26.0), 4000: (8.5, 30.0), 6000: (9.5, 34.0)}
 # W, the electronics on the propulsion battery: what MACE0 drew with the motor
 # off (docs/plans/mission-model.md, phase 1). To be measured on MACE2.
 AVIONICS_POWER = 12.0
+TOLERANCE = 1e-6  # relative, for --check
 
 
 def read_dimensions(path: Path = DIMENSIONS) -> dict:
@@ -134,15 +135,16 @@ def aircraft_file(c: dict) -> dict:
     )
 
 
-def _close(a, b) -> bool:
-    """Whether two saved files hold the same, floats within 1e-6 relative."""
+def _difference(a, b) -> float:
+    """The largest relative difference between two saved files' numbers; inf if
+    anything else in them differs."""
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_close(a[k], b[k]) for k in a)
+        return max((_difference(a[k], b[k]) for k in a), default=0.0) if a.keys() == b.keys() else np.inf
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_close(x, y) for x, y in zip(a, b))
+        return max((_difference(x, y) for x, y in zip(a, b)), default=0.0) if len(a) == len(b) else np.inf
     if isinstance(a, float) or isinstance(b, float):
-        return bool(np.isclose(a, b, rtol=1e-6, atol=1e-9, equal_nan=True))
-    return a == b
+        return 0.0 if np.isclose(a, b, rtol=0, atol=1e-9, equal_nan=True) else float(abs(a - b) / max(abs(a), abs(b)))
+    return 0.0 if a == b else np.inf
 
 
 def main(argv=None):
@@ -172,9 +174,10 @@ def main(argv=None):
     if a.check:
         with TemporaryDirectory() as tmp:
             new = json.loads(model.save(Path(tmp) / "m.json").read_text(encoding="utf-8"))
-        same = model_file.exists() and aircraft_json.exists() and _close(new, json.loads(model_file.read_text(encoding="utf-8"))) and _close(
-            aircraft_file(c), json.loads(aircraft_json.read_text(encoding="utf-8")))  # fmt: skip
-        print("up to date" if same else "out of date: run mace2_as_built.py --placeholders")
+        pairs = ((new, model_file), (aircraft_file(c), aircraft_json))
+        d = max(_difference(x, json.loads(f.read_text(encoding="utf-8"))) if f.exists() else np.inf for x, f in pairs)
+        same = d <= TOLERANCE
+        print(f"{'up to date' if same else 'out of date: run mace2_as_built.py --placeholders'} (largest difference {d:.2g})")
         sys.exit(0 if same else 1)
     model.save(model_file)
     aircraft_json.write_text(json.dumps(aircraft_file(c), indent=2) + "\n", encoding="utf-8")
