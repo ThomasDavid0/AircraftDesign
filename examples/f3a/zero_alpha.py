@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from box_kite import box_kite
-from scipy.interpolate import LinearNDInterpolator
+from scipy.interpolate import RegularGridInterpolator
 
 from acdesign.aircraft.wing_panel import COARSE
 from acdesign.avl.avl_runner import run_avl
@@ -98,35 +98,52 @@ class Linear:
         cl = self.cl.flap * x + (self.cl.elevator * y if mix is None else 0) + self.cl.p * rate
         return CL, x, y, cl
 
-    def knife(self, n: float, V: float):
-        """CY, side flap and rudder (radians) for side load factor n at zero beta."""
+    def knife(self, n: float, V: float, loop: bool = False):
+        """CY, side flap and rudder (radians) for side load factor n at zero beta. In a
+        knife-edge loop the model also yaws, as pull does in pitch."""
         CY = n * self.ac.mass.m[0] * G / (0.5 * RHO * V**2 * self.ac.S)
         d = self.d
+        rate = (n - 1) * G * self.ac.b / (2 * V**2) if loop else 0.0
         A = [[d.sflap.CYtot, d.rudder.CYtot], [d.sflap.Cntot, d.rudder.Cntot]]
-        x, y = np.linalg.solve(A, [CY, 0])
-        return CY, x, y, self.cl.sflap * x + self.cl.rudder * y
+        x, y = np.linalg.solve(A, [CY - d.y.CYtot * rate, -d.y.Cntot * rate])
+        return CY, x, y, self.cl.sflap * x + self.cl.rudder * y + self.cl.y * rate
 
 
 # ---------------------------------------------------------------- flapped section
 
 
 class Section:
-    """The polars, interpolated in alpha and deflection, linear in flap chord and Re
-    and held at the ends of both."""
+    """The polars on an even grid of alpha and deflection, linear in between and in flap
+    chord and Re, and held at the ends of both.
+
+    XFOIL stops converging at negative alpha with a lot of flap. Beyond its last point
+    cl carries on at 0.11 per degree, the attached slope, which is on the low side for a
+    separated flap, and cd and ch are held. covered says where no extension was needed."""
+
+    ALPHA = np.arange(-12, 6.1, 0.5)
 
     def __init__(self):
         p = pd.read_csv(Path(__file__).parent / "flapped_section.csv")
-        self.fits = {
-            (cf, re, c): LinearNDInterpolator(np.c_[t.alpha / 6, t.delta / 20], t[c])
-            for (cf, re), t in p.groupby(["cf", "re"])
-            for c in ("cl", "cd", "ch")
-        }
+        self.fits = {}
+        for (cf, re), t in p.groupby(["cf", "re"]):
+            grids = {c: [] for c in ("cl", "cd", "ch", "covered")}
+            for _, polar in t.groupby("delta"):
+                a = polar.alpha.to_numpy()
+                for c in ("cl", "cd", "ch"):
+                    grids[c].append(np.interp(self.ALPHA, a, polar[c]))
+                outside = self.ALPHA - np.clip(self.ALPHA, a.min(), a.max())
+                grids["cl"][-1] = grids["cl"][-1] + 0.11 * outside
+                grids["covered"].append((outside == 0).astype(float))
+            deltas = np.sort(t.delta.unique())
+            for c, grid in grids.items():
+                self.fits[cf, re, c] = RegularGridInterpolator((deltas, self.ALPHA), np.array(grid))
 
     def __call__(self, c, cf, re, alpha, delta):
+        alpha = np.clip(alpha, self.ALPHA[0], self.ALPHA[-1])
         lower = 0.3 if cf <= 0.4 else 0.4
         u = (np.clip(cf, 0.3, 0.5) - lower) / 0.1
         v = (np.clip(re, 2e5, 4e5) - 2e5) / 2e5
-        f = lambda cf, re: self.fits[round(cf, 1), re, c](alpha / 6, delta / 20)  # noqa: E731
+        f = lambda cf, re: self.fits[round(cf, 1), re, c]((delta, alpha))  # noqa: E731
         return (1 - u) * ((1 - v) * f(lower, 200000) + v * f(lower, 400000)) + u * (
             (1 - v) * f(lower + 0.1, 200000) + v * f(lower + 0.1, 400000)
         )
@@ -143,7 +160,8 @@ def thin_flap_slope(cf: float) -> float:
 
 def real_flap(lin: Linear, cl: pd.Series, panels: tuple[str, ...], delta: float, cf: float, V: float):
     """Deflection (degrees) at which the real section gives these panels the lift AVL
-    needs from delta (radians), and their total hinge moment (N m). NaN when it cannot."""
+    needs from delta (radians), and their total hinge moment (N m). NaN when 40 degrees
+    is not enough."""
     use = lin.strips.surface.str.startswith(panels)
     c, area = lin.strips.Chord[use].to_numpy(), lin.strips.Area[use].to_numpy()
     sign = np.sign(delta)
@@ -152,10 +170,10 @@ def real_flap(lin: Linear, cl: pd.Series, panels: tuple[str, ...], delta: float,
     re = RHO * V * c / MU
     grid = np.linspace(0, 40, 161)
     lift = np.array([(SECTION("cl", cf, re, alpha, np.full_like(c, x)) * area).sum() for x in grid])
-    ok = ~np.isnan(lift)
-    if not ok.any() or lift[ok].max() < (cl * area).sum():
+    need = (cl * area).sum()
+    if lift.max() < need:
         return np.nan, np.nan
-    real = np.interp((cl * area).sum(), np.maximum.accumulate(lift[ok]), grid[ok])
+    real = np.interp(need, np.maximum.accumulate(lift), grid)
     ch = SECTION("ch", cf, re, alpha, np.full_like(c, real))
     return real, (ch * 0.5 * RHO * V**2 * c * area).sum()
 
@@ -167,9 +185,10 @@ def flap_drag(delta: float, cf: float) -> tuple[float, float]:
     """Section drag added by a plain flap, two estimates: XFOIL (which tends to read low
     once the flow separates, and has no data past 40 degrees) and the empirical
     1.7 (cf/c)^1.38 sin^2(delta), used alone past 40."""
-    xfoil = SECTION("cd", cf, 4e5, 0.0, delta) - SECTION("cd", cf, 4e5, 0.0, 0.0)
     fit = 1.7 * cf**1.38 * np.sin(np.radians(delta)) ** 2
-    return (fit if np.isnan(xfoil) else float(xfoil)), fit
+    if delta > 40:
+        return fit, fit
+    return float(SECTION("cd", cf, 4e5, 0.0, delta) - SECTION("cd", cf, 4e5, 0.0, 0.0)), fit
 
 
 CLEAN_CDA = 0.025  # m^2: sections at cd 0.008 (0.015) plus an assumed 0.010 for bodies

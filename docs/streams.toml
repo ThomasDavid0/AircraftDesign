@@ -31,6 +31,6 @@ items = ["tasks/mace2-explorer-notebook", "tasks/mace2-explorer-fast", "tasks/ma
 name = "F3A design"
 issue = 5
 status = "Later"
-next = "User: read docs/f3a_zero_alpha.md, then say if the resized layout is the one to take further; estimate truss and tail weight"
+next = "User: read docs/f3a_zero_alpha.md, then say if the chosen layout is the one to take further; estimate truss and tail weight"
 where = "examples/f3a"
 items = ["tasks/f3a-avl-model"]

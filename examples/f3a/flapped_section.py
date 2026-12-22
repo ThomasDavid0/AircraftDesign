@@ -25,13 +25,13 @@ REYNOLDS = (200_000, 400_000)
 def run(case):
     cf, delta, re = case
     rows = []
-    for sweep in ("ASEQ 0 -8 0.5", "ASEQ 0 6 0.5"):
+    for sweep in ("ASEQ 0 -12 0.25", "ASEQ 0 6 0.5", "ASEQ -1 -8 1"):
         with tempfile.TemporaryDirectory() as folder:
             commands = [
                 "PLOP", "G F", "", "NACA 0010",
                 "GDES", "FLAP", f"{1 - cf}", "999", "0.5", f"{delta}", "EXEC", "",
-                "PPAR", "N 200", "", "",
-                "OPER", f"VISC {re}", "HINC", "ITER 100",
+                "PPAR", "N 180", "", "",
+                "OPER", f"VISC {re}", "HINC", "ITER 60",
                 "PACC", "polar.txt", "", sweep, "PACC", "", "QUIT", "",
             ]  # fmt: skip
             subprocess.run(

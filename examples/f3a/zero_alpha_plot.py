@@ -23,15 +23,10 @@ for lin, colour in ((inner, ORANGE), (full, BLUE)):
         _, x, _, cl = lin.pull(n, 30, True)
         flap.append(real_flap(lin, cl, INNER, x, 0.3, 30)[0])
     left.plot(loads, flap, color=colour, lw=2)
-    last = np.flatnonzero(~np.isnan(flap))[-1]
-    if last < len(loads) - 1:
-        left.plot(loads[last], flap[last], "x", color=colour, ms=9, mew=2)
-        left.annotate(f"Section runs out of lift\nat {loads[last]:.1f} g", (loads[last], flap[last]),
-                      xytext=(10, -6), textcoords="offset points", va="center")  # fmt: skip
-left.text(2.33, 17.3, "Flaps on inner\n0.5 m only", va="center")
-left.text(4.2, 9.1, "Full-span flaps", ha="center")
+left.text(2.45, 19, "Flaps on inner\n0.5 m only", va="center")
+left.text(4.2, 9.6, "Full-span flaps", ha="center")
 left.set(title="Flap angle for zero alpha, 30 m/s, 5 kg", xlabel="Load factor at the bottom of a loop (g)",
-         ylabel="Flap angle (deg)", xlim=(1, 5), ylim=(0, 30))  # fmt: skip
+         ylabel="Flap angle (deg)", xlim=(1, 5), ylim=(0, 40))  # fmt: skip
 
 brakes = braking(full, (10, 15, 20, 25, 30, 35, 40))
 for flaps, colour in (("side", ORANGE), ("all", BLUE)):

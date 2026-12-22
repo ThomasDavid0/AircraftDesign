@@ -22,7 +22,13 @@ FIRST_WING = 0.12  # m, furthest forward the wing leading edge may go
 
 # The first layout's dimensions, but with true flap fractions
 FIRST = Dims()
+# Halfway between FIRST and LARGE: 3 g loops at 28 m/s, upright and in knife edge
 CHOSEN = Dims(
+    side_gap=0.75, wing_gap=0.5, root_chord=0.31, tip_chord=0.155, flap=0.35,
+    side_height=0.9, side_chord=0.32, side_tip_chord=0.24, side_flap=0.4,
+    tail_span=0.75, tail_gap=0.5, tail_chord=0.17,
+)  # fmt: skip
+LARGE = Dims(
     side_gap=0.9, wing_gap=0.55, root_chord=0.32, tip_chord=0.16, flap=0.4,
     side_height=0.85, side_chord=0.32, side_tip_chord=0.24,
     tail_span=0.9, tail_gap=0.55, tail_chord=0.15,
@@ -81,29 +87,32 @@ def assess(case: tuple) -> dict:
         tail_arm=d.tail_x + d.tail_chord / 4 - cg,
         damping=-lin.d.p.Cmtot * lin.cref**2 * lin.ac.S,
     )  # fmt: skip
-    for n, V, loop in ((1, 20, False), (1, 30, False), (3, 25, True), (5, 30, True)):
+    for n, V, loop in ((1, 20, False), (3, 25, True), (3, 28, True), (5, 30, True)):
         _, flap, elev, cl = lin.pull(n, V, loop)
-        out[f"flap_{n}g_{V}"], hinge = real_flap(lin, cl, inner, flap, d.flap, V)
+        out[f"flap_{n}g_{V}"], out[f"hinge_{n}g_{V}"] = real_flap(lin, cl, inner, flap, d.flap, V)
+        out[f"hinge_{n}g_{V}"] /= 2
         out[f"elev_{n}g_{V}"] = np.degrees(elev)
-    out["hinge_5g"] = hinge / 2
-    _, sflap, _, cl = lin.knife(1, 20)
-    out["side_1g_20"], _ = real_flap(lin, cl, ("right_wing",), sflap, d.side_flap, 20)
+    for n, V, loop in ((1, 20, False), (3, 25, True), (3, 28, True)):
+        _, sflap, rudder, cl = lin.knife(n, V, loop)
+        out[f"side_{n}g_{V}"], hinge = real_flap(lin, cl, ("right_wing",), sflap, d.side_flap, V)
+    out["rudder_3g_28"] = np.degrees(rudder)
+    out["side_hinge_3g_28"] = hinge
     out["roll_10deg_30"] = abs(np.degrees(lin.d.aileron.Cltot / lin.d.r.Cltot * np.radians(10) * 60 / d.span))
     out["alpha_per_elev"] = -lin.d.elevator.Cmtot / lin.d.a.Cmtot
     return out
 
 
 def main():
-    cases = [("first", FIRST, "pusher"), ("chosen", CHOSEN, "pusher"), ("chosen", CHOSEN, "tractor"),
-             ("chosen, 0.3 kg more aft", CHOSEN, "pusher", 0.3)]  # fmt: skip
+    cases = [("first", FIRST, "pusher"), ("large", LARGE, "pusher"), ("chosen", CHOSEN, "pusher"),
+             ("chosen", CHOSEN, "tractor"), ("chosen, 0.3 kg more aft", CHOSEN, "pusher", 0.3)]  # fmt: skip
     changes = [
-        dict(side_gap=0.6, tail_span=0.6), dict(side_gap=0.75, tail_span=0.75), dict(side_gap=1.0, tail_span=1.0),
-        dict(flap=0.3), dict(flap=0.5), dict(root_chord=0.26, tip_chord=0.13), dict(root_chord=0.38),
-        dict(tail_chord=0.12), dict(tail_chord=0.18),
+        dict(side_gap=0.6, tail_span=0.6), dict(side_gap=0.9, tail_span=0.9), dict(flap=0.3), dict(flap=0.4),
+        dict(side_flap=0.3), dict(side_height=0.8), dict(side_height=1.0), dict(side_chord=0.38, side_tip_chord=0.28),
     ]  # fmt: skip
     cases += [(", ".join(f"{k} {v}" for k, v in c.items()), replace(CHOSEN, **c), "pusher") for c in changes]
     with ProcessPoolExecutor(4) as pool:
-        print(pd.DataFrame(pool.map(assess, cases)).round(2).to_string(index=False))
+        table = pd.DataFrame(pool.map(assess, cases)).round(2)
+    print(table.set_index("layout").T.to_string())
 
     d, lin = place_wing(CHOSEN, "pusher", split=True)
     print(f"\nAreas (m^2): wings {d.wing_area:.2f}, flapped {d.flapped_area:.2f}, side wings {d.side_area:.2f}, "
@@ -111,10 +120,10 @@ def main():
     # sections at cd 0.008, and 0.010 m^2 assumed for the pod, truss and undercarriage
     cda = 0.008 * (d.wing_area + d.side_area + d.tail_area + d.fin_area) + 0.010
     print("\nOpposed flaps on a vertical downline, chosen pusher")
-    print(braking(lin, (20, 30, 40, 50), {"wing": d.flap, "side": d.side_flap},
+    print(braking(lin, (15, 20, 25, 30, 35, 40), {"wing": d.flap, "side": d.side_flap},
                   ("btm_wing_panel_0", "top_wing_panel_0"), cda).round(3).to_string(index=False))  # fmt: skip
     rows = []
-    for V, delta in ((25, 30), (25, 40), (30, 40)):
+    for V, delta in ((28, 20), (28, 25), (28, 30), (28, 40)):
         q = 0.5 * RHO * V**2
         side = d.wing_gap * d.side_chord**2 + (d.side_height - d.wing_gap) * (
             d.side_chord**2 + d.side_chord * d.side_tip_chord + d.side_tip_chord**2) / 3  # fmt: skip

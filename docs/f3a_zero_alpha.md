@@ -3,100 +3,122 @@
 2026-12-22. The first half sizes a new layout, with flaps only between the side wings.
 The second half is the study of the first layout that led to it.
 
-**Answer: yes for the flying.** The flaps can stay between the side wings if those move
-out from 0.5 m to 0.9 m apart and the flap grows to 40% of the chord. Normal F3A loads
-then need 3-14° of flap. The same change makes room for the propeller. With a light
-truss behind the wing, the pusher gives up only about 0.05 m of tail arm to a tractor.
+**Answer: yes for the flying.** With flaps only between the side wings, moving those
+from 0.5 m to 0.75 m apart gives 3 g loops at 28 m/s with 13° of flap, and 3 g
+knife-edge loops with 13° of side flap. Braking to 28 m/s straight down takes 20-25° on
+all four. With a light truss behind the wing the pusher works.
 
-## Resized layout
+## Chosen layout
 
-![Top and front views of the resized box biplane](f3a_box_biplane.png)
+Asked for: smaller flaps than the large layout, 3 g loops at zero alpha upright and at
+zero beta in knife edge, and a downline no slower than 28 m/s. The loops are sized at
+28 m/s too, so that a schedule can be flown at one speed.
+
+![Top and front views of the chosen box biplane](f3a_box_biplane.png)
 
 Model: `examples/f3a/box_biplane.py`. Numbers: `examples/f3a/box_biplane_sizing.py`.
 Battery (1.2 kg) and motor (0.62 kg) are real weights. The other weights are estimates,
-with 0.12 kg for the truss, and add up to 4.66 kg. Loads are for 5.0 kg.
+with 0.12 kg for the truss, and add up to 4.63 kg. Loads are for 5.0 kg.
 
-| | First layout | Resized |
-| --- | --- | --- |
-| Between the side wings (flap span) | 0.50 m | 0.90 m |
-| Chord at the middle / tip | 0.30 / 0.15 m | 0.32 / 0.16 m |
-| Flap, share of chord | 30% | 40% |
-| Wing area, and share with flaps | 0.97 m², 31% | 1.09 m², 53% |
-| Between the two wings | 0.40 m | 0.55 m |
-| Side wing height, area for the pair | 0.80 m, 0.50 m² | 0.85 m, 0.52 m² |
-| Box tail, width x height x chord | 0.50 x 0.50 x 0.20 m | 0.90 x 0.55 x 0.15 m |
+| | First | **Chosen** | Large |
+| --- | --- | --- | --- |
+| Between the side wings (flap span) | 0.50 m | **0.75 m** | 0.90 m |
+| Chord at the middle / tip | 0.30 / 0.15 m | **0.31 / 0.155 m** | 0.32 / 0.16 m |
+| Flap, share of chord | 30% | **35%** | 40% |
+| Area of the two wing flaps | 0.09 m² | **0.16 m²** | 0.23 m² |
+| Wing area | 0.97 m² | **1.04 m²** | 1.09 m² |
+| Between the two wings | 0.40 m | **0.50 m** | 0.55 m |
+| Side wing height, area for the pair | 0.80 m, 0.50 m² | **0.90 m, 0.54 m²** | 0.85 m, 0.52 m² |
+| Side flap, share of chord | 30% | **40%** | 30% |
+| Box tail, width x height x chord | 0.50 x 0.50 x 0.20 m | **0.75 x 0.50 x 0.17 m** | 0.90 x 0.55 x 0.15 m |
 
-Both as pushers, with the wing placed for the same stability margin (0.04 m, 12% of
+All as pushers, with the wing placed for the same stability margin (0.04 m, about 13% of
 chord) and the battery at the nose:
 
-| | First layout | Resized |
-| --- | --- | --- |
-| Tail arm, CG to tail quarter chord | 1.35 m | 1.49 m |
-| Pitch damping | 1 | 2.1 times |
-| Flap, level at 20 / 30 m/s | 21° / 6° | 6° / 2.6° |
-| Flap, 3 g at 25 m/s | none | 12° |
-| Flap, 5 g at 30 m/s | none | 14° |
-| Side flap, 1 g knife edge at 20 m/s | 17° | 10° |
-| Roll rate, 10° of aileron at 30 m/s | 305°/s | 235°/s |
-
-"None" means the section cannot make the lift.
-
-**What each dimension does**, changing one at a time from the resized layout (pusher):
-
-| Change | Flap at 3 g, 25 m/s | Flap at 5 g, 30 m/s | Tail arm |
+| | First | **Chosen** | Large |
 | --- | --- | --- | --- |
-| Side wings 0.60 m apart | none | none | 1.39 m |
-| Side wings 0.75 m apart | 15° | 25° | 1.44 m |
-| **0.90 m apart, 40% flap (chosen)** | **12°** | **14°** | **1.49 m** |
-| Side wings 1.00 m apart | 10° | 12° | 1.50 m |
-| 30% flap | 20° | 24° | 1.49 m |
-| 50% flap | 10° | 12° | 1.49 m |
-| Middle chord 0.26 m | 14° | 19° | 1.52 m |
-| Middle chord 0.38 m | 11° | 12° | 1.39 m |
+| Flap, level at 20 m/s | 18° | **8°** | 6° |
+| Flap, 3 g at 28 m/s | over 40° | **13°** | 9° |
+| Flap, 3 g at 25 m/s | over 40° | **22°** | 12° |
+| Side flap, 1 g knife edge at 20 m/s | 14° | **8°** | 10° |
+| Side flap, 3 g at 28 m/s | 32° | **13°** | 19° |
+| Side flap, 3 g at 25 m/s | over 40° | **22°** | 32° |
+| Tail arm, CG to tail quarter chord | 1.35 m | **1.45 m** | 1.49 m |
+| Pitch damping | 1 | **1.8 times** | 2.1 times |
+| Roll rate, 10° of aileron at 30 m/s | 305°/s | **263°/s** | 237°/s |
 
-The tail is as wide as the side wings are apart, so that straight booms join them, and
-the wider tail is where much of the extra damping comes from.
+**Margin past 3 g.** The flow starts to leave the flaps at about 15°, and the angle then
+climbs fast. At 28 m/s, upright and knife edge are the same to within about 2°:
 
-**Tail arm.** The wing is nearly as far forward as it can go: leading edge 0.15 m from
-the nose, CG at 0.38 m. A tractor gets 1.54 m, with some stability margin to spare. The
-pusher depends on the rear being light: **0.3 kg more in the truss costs 0.16 m of tail
-arm**, down to 1.33 m. Weight behind the CG is the number to protect.
+| Load factor at 28 m/s | 1 g | 2 g | 3 g | 3.5 g | 4 g | 5 g |
+| --- | --- | --- | --- | --- | --- | --- |
+| Flap or side flap | 4° | 8° | 13° | 16° | 25-26° | 38-39° |
 
-**Elevator.** The tail is again in the flap wash, so it needs about 5° of down elevator at
+So 3.5 g is the practical limit at zero alpha. Above that, or at 3 g below about 27 m/s,
+it is better to let the model take some alpha.
+
+**What each dimension does**, changing one at a time from the chosen layout (pusher),
+3 g at 28 m/s:
+
+| Change | Flap | Side flap | Tail arm |
+| --- | --- | --- | --- |
+| **Chosen** | **13°** | **13°** | **1.45 m** |
+| Side wings 0.60 m apart | 23° | 14° | 1.39 m |
+| Side wings 0.90 m apart | 10° | 13° | 1.49 m |
+| 30% wing flap | 15° | 13° | 1.45 m |
+| 40% wing flap | 12° | 13° | 1.45 m |
+| 30% side flap | 13° | 18° | 1.45 m |
+| Side wings 0.80 m tall | 13° | 15° | 1.44 m |
+| Side wings 1.00 m tall | 13° | 11° | 1.45 m |
+| Side wing chord up by 0.05 m | 13° | 12° | 1.45 m |
+
+The 3 g knife-edge loop does not need bigger side wings than the first layout had, only
+0.1 m more height and a 40% flap.
+
+**Tail arm.** A tractor gets 1.53 m. The pusher depends on the rear being light: **0.3 kg
+more in the truss costs 0.15 m of tail arm**, down to 1.30 m. Weight behind the CG is
+the number to protect.
+
+**Elevator.** The tail is in the flap wash, so it needs about 6° of down elevator at
 20 m/s and in the loops. A fixed mix of 0.3-0.4° of down elevator per degree of flap
 keeps alpha within about 2° from level flight to 5 g; no fixed mix makes it zero
-everywhere.
+everywhere. The rudder needs about 6° in the 3 g knife-edge loop.
 
 **Braking.** Opposed flaps, straight down, no propeller, ailerons not used:
 
-| Flap angle | Side flaps only | Wing flaps only | Both |
+| Flap angle | Side flaps only | Wing flaps only | All four |
 | --- | --- | --- | --- |
-| 20° | 39-42 m/s | 36-40 m/s | 29-32 m/s |
-| 30° | 32-36 m/s | 28-33 m/s | 22-25 m/s |
-| 40° | 27-32 m/s | 23-29 m/s | 18-22 m/s |
+| 20° | 35-38 m/s | 40-44 m/s | 28-32 m/s |
+| 25° | 31-34 m/s | 36-40 m/s | 25-28 m/s |
+| 30° | 27-31 m/s | 32-37 m/s | 22-25 m/s |
+| 40° | 23-28 m/s | 27-33 m/s | 18-22 m/s |
 
-So about 30° on all four holds a downline near upline speed.
+The 28 m/s downline takes 20-25° on all four, or 30-40° on the side flaps alone.
 
-**Torque.** Aerodynamic hinge moment for each whole flap:
+**Torque.** Aerodynamic hinge moment for each whole flap at 28 m/s, before any margin:
 
-| Flap | 5 g, 30 m/s | Braking 30°, 25 m/s | Braking 40°, 30 m/s |
+| Flap | 3 g loop | Braking at 25° | Braking at 40° |
 | --- | --- | --- | --- |
-| Wing flap (0.9 m) | 1.5 N m | 1.6 N m | 2.9 N m (30 kg cm) |
-| Side flap | - | 0.75 N m | 1.3 N m (14 kg cm) |
+| Wing flap (0.75 m) | 0.8 N m | 1.1 N m (11 kg cm) | 1.5 N m (15 kg cm) |
+| Side flap | 1.0 N m | 1.6 N m (17 kg cm) | 2.3 N m (23 kg cm) |
 
-The wing flaps are best split at the middle, one servo per half, which gives about 15 kg
-cm each in the worst case before any margin, much the same as a side flap.
+**Propeller.** A 21 inch propeller (0.53 m) clears the side wings by 0.11 m each side.
+It is slightly taller than the 0.50 m between the wings, so it has to sit clear behind
+the flaps at full travel.
 
 **Stalling for snaps and spins.** In the linear model each degree of elevator trims about
 5° of alpha, so there is plenty of elevator to stall the wings. The snap itself is not
 modelled.
 
-**Checks.** Finer AVL panels move the flap and elevator angles by about 2%.
+**Correction.** An earlier version read missing XFOIL points as "cannot make the lift"
+for some cases of the first layout. The polars now go to -12° of alpha and are extended,
+on the low side, where XFOIL does not converge. Angles past about 20° rest on that
+extension and are rough. "Over 40°" means more flap than the polars cover.
 
 # Study of the first layout
 
 Model: `examples/f3a/box_kite.py`. Numbers: `examples/f3a/zero_alpha.py`. Flaps on the
-inner 0.5 m fail here; full-span flaps work but are not wanted.
+inner 0.5 m need too much travel here; full-span flaps work but are not wanted.
 
 ![Flap angle against load factor, and downline speed against flap angle](f3a_zero_alpha.png)
 
@@ -124,15 +146,15 @@ and stall turns. Script: `docs/review_scripts/f3a_flight_loads.py`.
 
 ## Lift at zero alpha
 
-Real flap angle, after correcting AVL with XFOIL. "None" means the section cannot make
-the lift.
+Real flap angle, after correcting AVL with XFOIL. "None" means more than 40°, where the
+polars end.
 
 | Case | CL | Inner flaps: flap | Full span: flap | Full span: elevator |
 | --- | --- | --- | --- | --- |
 | Level, 15 m/s | 0.37 | none | 9° | +2.7° |
-| Level, 20 m/s | 0.21 | 22° | 4.5° | +1.5° |
+| Level, 20 m/s | 0.21 | 19° | 4.5° | +1.5° |
 | Level, 30 m/s | 0.09 | 6.5° | 2° | +0.7° |
-| 3 g loop, 30 m/s | 0.27 | none | 5.5° | -0.7° |
+| 3 g loop, 30 m/s | 0.27 | 34° | 5.5° | -0.7° |
 | 3 g loop, 25 m/s | 0.39 | none | 8° | -1.0° |
 | 5 g loop, 30 m/s | 0.46 | none | 9.5° | -2.1° |
 | 3 g loop, 20 m/s | 0.62 | none | 14-17° | -1.6° |
@@ -156,7 +178,7 @@ Positive elevator is trailing edge down.
 
 | Knife edge | Side flap | Rudder |
 | --- | --- | --- |
-| 1 g, 15 m/s | none | |
+| 1 g, 15 m/s | 33° | 11.8° |
 | 1 g, 20 m/s | 11° | 6.7° |
 | 1 g, 25 m/s | 7° | 4.3° |
 | 1 g, 30 m/s | 5° | 3.0° |
@@ -198,7 +220,7 @@ roughly halve the torque and need more travel. Otherwise split it between two se
 
 ## Pusher and centre of gravity
 
-Superseded by the resized layout, which uses the real battery and motor weights and a
+Superseded by the chosen layout, which uses the real battery and motor weights and a
 much lighter rear. These weights were all guesses.
 
 The neutral point is 0.582 m from the nose with the wing leading edge at 0.4 m. All
