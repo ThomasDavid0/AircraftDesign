@@ -86,6 +86,8 @@ class Aircraft:
     params: dict = field(default_factory=dict)  # override or stand in for the vehicle's
     mass: float | None = None
     scripts: dict = field(default_factory=dict)  # NAV_SCRIPT_TIME command -> Pattern describer (waypoints.py)
+    props: tuple[int, float] | None = None  # number of props and their diameter (m), to fit the propulsion (flighttest)
+    unconfirmed: list[str] = field(default_factory=list)  # what in the model or the file is still a placeholder
 
     @staticmethod
     def from_json(path: str | Path) -> Aircraft:
@@ -93,9 +95,11 @@ class Aircraft:
         "resistance" (ohm), "chemistry" ("lipo", "li-ion" or "flat"), "voltage"
         (V per cell, for flat), "reserve"}, "propulsion_batteries": [0],
         "solar_batteries": [], "airspeed_scale": 1.0, "waypoints": path,
-        "params": {...}, "mass": kg, "scripts": {"1": "circles"}}: NAV_SCRIPT_TIME
-        commands and the describer of each (waypoints.SCRIPTS). Paths are
-        relative to the file."""
+        "params": {...}, "mass": kg, "scripts": {"1": "circles"}, "props": {"n",
+        "diameter" (m)}, "unconfirmed": ["mass", ...]}. scripts: NAV_SCRIPT_TIME
+        commands and the describer of each (waypoints.SCRIPTS). props: for
+        fitting the propulsion to logs. unconfirmed: what is still a
+        placeholder, which the tools say. Paths are relative to the file."""
         import json
 
         path = Path(path)
@@ -115,7 +119,9 @@ class Aircraft:
         from acdesign.mission.waypoints import SCRIPTS
 
         scripts = {int(k): SCRIPTS[v] for k, v in c.get("scripts", {}).items()}
-        return Aircraft(model, battery, setup, mission, c.get("params", {}), c.get("mass"), scripts)
+        props = (int(c["props"]["n"]), float(c["props"]["diameter"])) if c.get("props") else None
+        return Aircraft(model, battery, setup, mission, c.get("params", {}), c.get("mass"), scripts, props,
+                        list(c.get("unconfirmed", [])))  # fmt: skip
 
 
 def _home(mission: Mission | None, record, flight) -> g.GPS:

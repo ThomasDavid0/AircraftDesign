@@ -368,6 +368,8 @@ def make_app(monitor: LiveMonitor, refresh: float = 2.0):
         html.Div(className="top", children=[
             html.H1("acdesign live"),
             html.Span(f"{getattr(src, 'name', '')} · read only", className="muted"),
+            html.Span(f"placeholder {', '.join(monitor.ac.unconfirmed)}" if monitor.ac.unconfirmed else "",
+                      className="s bad"),
             html.Span(id="link", className="muted"),
             html.Div(id="alarms", className="chips"),
         ]),

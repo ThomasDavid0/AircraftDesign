@@ -1,0 +1,112 @@
+"""The post-flight tool on made-up flights whose true model is known."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+from pytest import approx
+
+pytest.importorskip("pvlib")
+pytest.importorskip("flightdata")
+
+from acdesign.flighttest import fit  # noqa: E402
+from acdesign.live import Aircraft  # noqa: E402
+from acdesign.performance.model import PerformanceModel  # noqa: E402
+
+from .synthetic import UTC, flight, truth  # noqa: E402
+
+ROOT = Path(__file__).parents[2]
+MACE2 = ROOT / "examples" / "solar_plane" / "mace2" / "mace2_aircraft.json"
+TLOG = ROOT / "packages" / "FlightData" / "test" / "data" / "sitl_short.tlog"
+
+
+@pytest.fixture(scope="module")
+def ac():
+    return Aircraft.from_json(MACE2)
+
+
+@pytest.fixture(scope="module")
+def fitted(ac):
+    make = flight(truth(ac.model))
+    log = fit.analyse_state("a.bin", make, ac.model, ac.setup, ac.mass, UTC)
+    check = fit.analyse_state("b.bin", flight(truth(ac.model), speeds=(11, 14), seed=1), ac.model, ac.setup, ac.mass, UTC)
+    return fit.fit_results(ac, [log], [check])
+
+
+def test_a_log_is_analysed(ac, fitted):
+    s = fitted.logs[0].summary
+    assert s["airspeed_scale"] == approx(1.05, abs=0.005)
+    assert s["resistance"] == approx(0.04, abs=0.003)
+    assert s["glides"] >= 30 and s["powered"] >= 30
+    assert s["solar_ratio"] == approx(1.0, abs=0.02)
+    assert s["load_ratio"] > 1.2  # the made-up aircraft needs more than the prediction
+
+
+def test_the_flight_model_is_the_true_one(ac, fitted):
+    m, t = fitted.models["flight"], truth(ac.model)
+    V = np.array([11.0, 13, 16])
+    assert m.operate(V, 1.2)["cd"] == approx(t.operate(V, 1.2)["cd"], rel=0.03)
+    assert m.operate(V, 1.2)["power"] == approx(t.operate(V, 1.2)["power"], rel=0.04)
+    # and at the altitude of the campaign, which it was not fitted at
+    assert m.operate(16.0, 0.66)["power"] == approx(t.operate(16.0, 0.66)["power"], rel=0.06)
+    c = fitted.comparison.set_index(["model", "windows"]).ratio
+    assert c["MACE2 flight", "check powered"] == approx(1.0, abs=0.04)
+    assert c["MACE2 hybrid", "check powered"] == approx(1.0, abs=0.06)
+    assert c["MACE2 predicted", "check powered"] > 1.2
+
+
+def test_freewheeling_glides_are_left_out_of_the_polar(ac, fitted):
+    other = fit.analyse_state("free.bin", flight(truth(ac.model, cd0=0.035), seed=2), ac.model, ac.setup, ac.mass)
+    r = fit.fit_results(ac, [fitted.logs[0], other], freewheeling=["free.bin"])
+    clean = fitted.models["flight"].polars["likely"]
+    assert r.models["flight"].polars["likely"].cd0 == approx(clean.cd0, abs=1e-6)
+    with pytest.raises(ValueError, match="not given"):
+        fit.fit_results(ac, [other], freewheeling=["typo.bin"])
+
+
+def test_no_glides_gives_the_hybrid_only_and_says_so(ac):
+    log = fit.analyse_state("c.bin", flight(truth(ac.model), glides=False, max_throttle=60), ac.model, ac.setup, ac.mass)
+    r = fit.fit_results(ac, [log])
+    assert set(r.models) == {"hybrid"}
+    text = " ".join(r.notes)
+    assert "glide windows" in text and "full throttle" in text
+    assert r.models["hybrid"].propulsion["likely"].max_power == np.inf
+
+
+def test_an_impossible_fit_is_rejected(ac, tmp_path):
+    """The battery monitor reads a tenth of the load: no model comes out, nor an aircraft file."""
+    make = flight(truth(ac.model))
+    low = lambda s: make(s).assign(power_prop=lambda d: d.power_prop / 10)  # noqa: E731
+    r = fit.fit_results(ac, [fit.analyse_state("d.bin", low, ac.model, ac.setup, ac.mass)])
+    assert not r.models and any("rejected" in n for n in r.notes)
+    fit.write_outputs(r, ac, MACE2, tmp_path)
+    assert not (tmp_path / "aircraft.json").exists() and (tmp_path / "report.md").exists()
+    with pytest.raises(ValueError, match="already holds"):
+        fit.write_outputs(r, ac, MACE2, tmp_path)
+
+
+def test_outputs_load_in_the_live_tool(ac, fitted, tmp_path):
+    fit.write_outputs(fitted, ac, MACE2, tmp_path)
+    new = Aircraft.from_json(tmp_path / "aircraft.json")
+    assert new.model.name == "MACE2 hybrid" and new.model.solar.area == approx(ac.model.solar.area)
+    assert new.battery.resistance == approx(0.04, abs=0.003) and new.props == ac.props
+    assert "placeholders" in (tmp_path / "report.md").read_text()
+    assert PerformanceModel.load(tmp_path / "model_flight.json").source["glide_windows"] >= 30
+
+
+def test_props_are_needed(ac, fitted):
+    with pytest.raises(ValueError, match="props"):
+        fit.fit_results(replace(ac, props=None), fitted.logs)
+
+
+@pytest.mark.skipif(not TLOG.exists(), reason="the FlightData submodule is not checked out")
+def test_the_command_reads_a_tlog(tmp_path, capsys):
+    """SITL's battery current is not a propulsion model: the report is written and the fit rejected."""
+    sitl = ROOT / "examples" / "sitl" / "sitl_aircraft.json"
+    fit.main([str(sitl), str(TLOG), "--out", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "| SITL plane | powered |" in out and "rejected" in out and "no new aircraft file" in out
+    assert not (tmp_path / "aircraft.json").exists()
+    assert json.loads(sitl.read_text())["model"] == "sitl_plane_model.json"

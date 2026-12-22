@@ -206,6 +206,14 @@ def build(d: Mace2Design) -> Mace2:
         control_w=d.elevator_w,
         gap=d.gap,
     )
+    return assemble(d, main_wing, hstab)
+
+
+def assemble(d: Mace2Design, main_wing: SolarWing, hstab: SolarWing) -> Mace2:
+    """The aircraft with these surfaces, and d's fins, tail arm, bodies, mass and
+    propulsion. build() sizes the surfaces from cell counts; mace2_as_built.py
+    from the measured dimensions."""
+    wing_airfoil, tail_airfoil = _airfoils()
     fin = Wing(
         "fin",
         g.PZ(d.fin_height),

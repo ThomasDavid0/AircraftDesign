@@ -658,6 +658,13 @@ the prediction (phase 5), a takeoff ground roll and ArduPlane's TECS in the
 simulator, and recalibrating the model itself on the fly (the "measured" end
 scales the power instead).
 
+## Phase 4, so far (2026-12-22)
+
+MACE2's design is fixed and the aircraft nearly built, between two of the design
+options; the user will confirm its dimensions. The tools are ready with placeholder
+dimensions: see [tasks/mace2-flight-test-tooling.md](../tasks/mace2-flight-test-tooling.md)
+and [flight_test.md](../flight_test.md). The model is still to be fitted to flights.
+
 ## Phase 5 results (2026-12-14)
 
 Built on branch `mission-model`, in `acdesign.mission` (`forecast`,

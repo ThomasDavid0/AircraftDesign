@@ -1,0 +1,164 @@
+"""MACE2 as built: from its dimensions to the files the flight-test tools load.
+
+Reads mace2_as_built.toml (measured dimensions, or placeholders until they are
+confirmed), runs the fast airspeed sweeps (one coarse AVL run each, a few
+seconds in all) at sea level, 4000 m and 6000 m, and writes next to this script:
+
+- mace2_predicted.json: the performance model (PerformanceModel), prediction only;
+- mace2_aircraft.json: the aircraft file for acdesign-live, acdesign-check,
+  acdesign-cards and acdesign-fit, naming the sections not yet confirmed.
+
+    uv run python examples/solar_plane/mace2/mace2_as_built.py [--check]
+
+--check writes nothing, and fails if the committed files do not match the
+dimensions. Needs AVL (AVL_PROGRAM in .env); the field laptop does not, as it
+only loads the files.
+"""
+
+import argparse
+import json
+import sys
+import tomllib
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import geometry as g
+import numpy as np
+from loguru import logger
+
+from acdesign.aircraft.wing import Wing
+from acdesign.aircraft.wing_panel import WingPanel
+from acdesign.atmosphere import Atmosphere
+from acdesign.performance.drag import TRIPPED
+from acdesign.performance.fit import model_from_prediction
+from acdesign.performance.model import PerformanceModel
+from acdesign.performance.solar import SolarArray
+from acdesign.solar_wing import SolarWing, pw
+from mace2_design import INCH, Mace2, Mace2Design, _airfoils, assemble, propulsion
+
+HERE = Path(__file__).parent
+DIMENSIONS = HERE / "mace2_as_built.toml"
+MODEL = HERE / "mace2_predicted.json"
+AIRCRAFT = HERE / "mace2_aircraft.json"
+SECTIONS = ("wing", "tail", "bodies", "mass", "propulsion", "solar", "battery", "autopilot")
+# Sweeps: altitude (m) and true airspeeds (m/s), about the same EAS range at each
+SWEEPS = {0: (7.0, 26.0), 4000: (8.5, 30.0), 6000: (9.5, 34.0)}
+# W, the electronics on the propulsion battery: what MACE0 drew with the motor
+# off (docs/plans/mission-model.md, phase 1). To be measured on MACE2.
+AVIONICS_POWER = 12.0
+
+
+def read_dimensions(path: Path = DIMENSIONS) -> dict:
+    c = tomllib.loads(path.read_text())
+    unknown = set(c["confirmed"]) - set(SECTIONS)
+    if unknown:
+        raise ValueError(f"{path.name}: confirmed has {', '.join(sorted(unknown))}; the sections are {', '.join(SECTIONS)}")
+    return c
+
+
+def unconfirmed(c: dict) -> list[str]:
+    return [s for s in SECTIONS if s not in c["confirmed"]]
+
+
+def as_built(c: dict) -> Mace2:
+    """The aircraft with the dimensions in c (read_dimensions)."""
+    w, t, b, p = c["wing"], c["tail"], c["bodies"], c["propulsion"]
+    d = Mace2Design(
+        flap_w=w["flap_chord"], aileron_w=w["aileron_chord"], elevator_w=t["elevator_chord"],
+        fin_height=t["fin_height"], fin_chord=t["fin_chord"], tail_arm=t["arm"],
+        pod_length=b["pod_length"], pod_diameter=b["pod_diameter"], boom_diameter=b["boom_diameter"],
+        mass=c["mass"]["takeoff"], prop_diameter_in=p["diameter_in"], prop_pitch_in=p["pitch_in"],
+        prop_table=p["prop_table"], motor_efficiency=p["motor_efficiency"],
+        battery_cells=c["battery"]["cells"], battery_capacity=c["battery"]["capacity"],
+        cell_power=c["solar"]["cell_power"],
+    )  # fmt: skip
+    wing_airfoil, tail_airfoil = _airfoils()
+    main_wing = Wing("main_wing", g.P0(), [
+        WingPanel.trapz_crct(w["centre_span"], w["root_chord"], w["root_chord"], airfoils={0: wing_airfoil}, surface=TRIPPED),
+        WingPanel.trapz_crct(w["outer_span"], w["root_chord"], w["tip_chord"], 0.25, airfoils={0: wing_airfoil}, surface=TRIPPED),
+    ])  # fmt: skip
+    hstab = Wing("hstab", g.P0(), [
+        WingPanel.trapz_crct(t["span"], t["chord"], t["chord"], airfoils={0: tail_airfoil}, surface=TRIPPED)
+    ])  # fmt: skip
+    m = assemble(d, SolarWing(main_wing, w["cells"], w["flap_chord"], w["aileron_chord"]),
+                 SolarWing(hstab, t["cells"], t["elevator_chord"], t["elevator_chord"]))  # fmt: skip
+    if p["props"] != 1:
+        m.aircraft = replace(m.aircraft, propulsion=replace(propulsion(d), n=p["props"]))
+    return m
+
+
+def predicted_model(c: dict) -> PerformanceModel:
+    m = as_built(c)
+    sweeps = []
+    with TemporaryDirectory() as ws:
+        for alt, (lo, hi) in SWEEPS.items():
+            atm = Atmosphere.alt(alt)
+            sweeps.append((atm, m.aircraft.fast_airspeed_sweep(atm, lo, hi, 0.5, avl_workspace=Path(ws) / str(alt))))
+    model = model_from_prediction(
+        m.aircraft, sweeps, name="MACE2 predicted", idle_power=AVIONICS_POWER, off_power=AVIONICS_POWER,
+        source="mace2_as_built.py from the dimensions in mace2_as_built.toml; itemised drag, not calibrated; momentum "
+        "propeller unless a table is named; no motor power limit",
+    )  # fmt: skip
+    model.source["dimensions"] = {k: v for k, v in c.items() if k != "confirmed"}
+    eff = c["solar"]["cell_power"] / (1000 * pw**2)
+    model.solar = SolarArray.flat(
+        (c["wing"]["cells"] + c["tail"]["cells"]) * pw**2,
+        {"low": 1.1 * eff, "likely": eff, "high": 0.9 * eff},
+        source=f"{c['solar']['cell_power']} W per cell at 1000 W/m^2, +-10% assumed, not measured; all cells taken as flat",
+    )
+    return model
+
+
+def aircraft_file(c: dict) -> dict:
+    p, b = c["propulsion"], c["battery"]
+    return dict(
+        model=MODEL.name,
+        mass=c["mass"]["takeoff"],
+        battery=dict(cells=b["cells"], capacity=b["capacity"], resistance=b["resistance"], chemistry=b["chemistry"],
+                     reserve=b["reserve"], name=f"MACE2 {b['cells']}S {b['capacity']} Ah"),  # fmt: skip
+        propulsion_batteries=c["autopilot"]["propulsion_batteries"],
+        solar_batteries=c["autopilot"]["solar_batteries"],
+        airspeed_scale=1.0,
+        props=dict(n=p["props"], diameter=round(p["diameter_in"] * INCH, 4)),
+        unconfirmed=unconfirmed(c),
+    )
+
+
+def _close(a, b) -> bool:
+    """Whether two saved files hold the same, floats within 1e-6 relative."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_close(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_close(x, y) for x, y in zip(a, b))
+    if isinstance(a, float) or isinstance(b, float):
+        return bool(np.isclose(a, b, rtol=1e-6, atol=1e-9, equal_nan=True))
+    return a == b
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--check", action="store_true", help="write nothing; fail if the committed files are out of date")
+    a = ap.parse_args(argv)
+    c = read_dimensions()
+    logger.disable("acdesign")  # the sweeps' ends run outside the polar data on purpose; those points are dropped
+    try:
+        model = predicted_model(c)
+    finally:
+        logger.enable("acdesign")
+    if a.check:
+        with TemporaryDirectory() as tmp:
+            new = json.loads(model.save(Path(tmp) / "m.json").read_text())
+        same = MODEL.exists() and AIRCRAFT.exists() and _close(new, json.loads(MODEL.read_text())) and _close(
+            aircraft_file(c), json.loads(AIRCRAFT.read_text()))  # fmt: skip
+        print("up to date" if same else "out of date: run mace2_as_built.py")
+        sys.exit(0 if same else 1)
+    model.save(MODEL)
+    AIRCRAFT.write_text(json.dumps(aircraft_file(c), indent=2) + "\n")
+    print(f"written {MODEL.name} and {AIRCRAFT.name}: {model.mass} kg, S {model.S:.2f} m^2, CLmax {model.cl_max:.2f}")
+    if unconfirmed(c):
+        print(f"still placeholders: {', '.join(unconfirmed(c))}")
+
+
+if __name__ == "__main__":
+    main()

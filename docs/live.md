@@ -76,8 +76,10 @@ After that it needs no internet: the page serves its own scripts.
 
 ### The aircraft file
 
-A small JSON file (paths relative to it). `examples/sitl/sitl_aircraft.json`
-is a worked one:
+A small JSON file (paths relative to it). MACE2's is
+`examples/solar_plane/mace2/mace2_aircraft.json`, made from its dimensions, and
+`acdesign-fit` writes one with the model fitted to the logs
+([flight_test.md](flight_test.md)). `examples/sitl/sitl_aircraft.json` is another:
 
 ```json
 {
@@ -101,6 +103,8 @@ is a worked one:
   BATT, 1 is BATT2, ...) carry the load and the solar input.
 - `airspeed_scale`: true over logged airspeed, if ARSPD_RATIO is known to be off.
 - `mass` (kg): the take-off mass, if not the model's.
+- `props`: `{"n": 1, "diameter": 0.47}` (m), for `acdesign-fit`.
+- `unconfirmed`: what is still a placeholder; the page shows it in red.
 - `scripts`: `{"1": "circles"}` for NAV_SCRIPT_TIME items flown by a Lua script.
 
 ## Connecting to the telemetry

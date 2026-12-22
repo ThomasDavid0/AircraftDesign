@@ -1,0 +1,58 @@
+# MACE2 as built. Every tool for the flight tests starts from this file: after
+# changing it, run
+#
+#     uv run python examples/solar_plane/mace2/mace2_as_built.py
+#
+# PLACEHOLDERS (2026-12-22): the aircraft is between two design options. Until it
+# is measured, each number is halfway between options 1 and 2 of mace2_design.py.
+# When a section has been measured or confirmed, add its name to `confirmed`; the
+# tools say which sections are not.
+
+confirmed = []  # e.g. ["wing", "tail", "mass"]
+
+[wing]  # m; spans are tip to tip, both sides together
+centre_span = 2.42  # the straight centre section
+outer_span = 2.81  # both tapered outer panels together
+root_chord = 0.51
+tip_chord = 0.38
+flap_chord = 0.10
+aileron_chord = 0.10
+cells = 96  # 130 mm solar cells on the wing
+
+[tail]  # m
+span = 1.12
+chord = 0.295
+elevator_chord = 0.08
+cells = 12
+fin_height = 0.425
+fin_chord = 0.25
+arm = 1.9  # wing to tail along the booms
+
+[bodies]  # m
+pod_length = 1.1
+pod_diameter = 0.16
+boom_diameter = 0.10
+
+[mass]
+takeoff = 9.5  # kg, all up
+
+[propulsion]
+props = 1
+diameter_in = 18.5
+pitch_in = 11.0
+prop_table = ""  # an APC table in acdesign's data, e.g. "16x10E"; "" for the preliminary model
+motor_efficiency = 0.85  # motor and ESC together
+
+[solar]
+cell_power = 2.5  # W per cell at 1000 W/m^2, into the battery
+
+[battery]
+cells = 8  # in series
+capacity = 16.2  # Ah
+resistance = 0.03  # ohm, the whole pack; acdesign-fit measures it from a log
+chemistry = "li-ion"  # lipo or li-ion
+reserve = 0.3  # state of charge to land with
+
+[autopilot]  # battery monitors: 0 is BATT, 1 is BATT2, ...
+propulsion_batteries = [0]
+solar_batteries = [1]
