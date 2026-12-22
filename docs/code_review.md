@@ -29,15 +29,14 @@ MACE2 numbers.
 Also fixed now, not in the review: `SolarWing.place_panels` raised an error when the
 fuselage joint pushed the last row of cells past the wing tip.
 
-Section 4, still open:
+Section 4, not changed:
 
-- **Control chord on wings with several panels: needs a decision.** `Wing.set_control`
+- **Control chord on wings with several panels: left as it is** (the user's decision,
+  2026-12-22). `Wing.set_control`
   scales the control's chord fraction by the panel's chord over the wing's root or tip
   chord, so the fraction grows where the chord is larger. A 20% control on a 0.3 m panel
   followed by one tapering to 0.1 m reaches 60% at the inner panel's end and starts
-  again at 20%. The F3A wing's 30% flap is 42% over its middle. The alternatives are the
-  fraction varying linearly from root to tip (recommended), or a constant control width
-  in metres. MACE0 and MACE2 have single-panel controls and are not affected.
+  again at 20%. The F3A wing's 30% flap is 42% over its middle. MACE0 and MACE2 have single-panel controls and are not affected.
 - `Atmosphere.alt` holds the 30 km values above the table, and warns in pandas: fixed on
   the mission-model branch (pull request 9).
 - 9.81 is defined in three modules and 4.0 V per cell in two. The cell width `pw` is

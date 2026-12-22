@@ -28,9 +28,8 @@ The branch also carries the drag build-up ([drag-build-up.md](drag-build-up.md))
 
 ## Still open
 
-- What the control chord fraction means on a wing with several panels: a decision for
-  the user, in [code_review.md](../code_review.md) under "Checked on 2026-12-22", which
-  marks every row of the review.
+- Small section 4 items from the code review: [code_review.md](../code_review.md), under
+  "Checked on 2026-12-22", marks every row and lists them.
 - [Polar fitting](../tasks/polar-fitting.md) and the [propulsion model](propulsion-model.md):
   the two largest accuracy gains in the pipeline review §2.
 - A regression test on one MACE2 operating point, so refactors cannot move the
