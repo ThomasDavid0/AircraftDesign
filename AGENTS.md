@@ -16,29 +16,58 @@ The repository is public on GitHub (ThomasDavid0/AircraftDesign).
 | `src/acdesign/airfoils/` | `Airfoil` and `UIUCPolar`: UIUC coordinates and LFT/DRG polar tables |
 | `src/acdesign/avl/` | Running AVL, its keywords and parsing its output |
 | `src/acdesign/performance/` | Drag items and flight calibration (`drag.py`), bodies (`aero.py`), propeller and propulsion system |
+| `src/acdesign/flightlog/` | ArduPilot logs through PyFlightCoach: `FlightLog`, `flight_state` (from any flightdata `Flight`), airspeed calibration, steady windows |
+| `src/acdesign/mission/` | Mission environment (air, wind, sun), forecasts (Open-Meteo, cached for offline use), battery, `.waypoints` and scripted paths (`Pattern`), simulator, feasibility, Monte Carlo, optimisation, replay |
+| `src/acdesign/live/` | The live tool: telemetry sources and replay, state estimate, forward prediction, model residual, Dash page (`acdesign-live`) |
 | `src/acdesign/solar_wing.py` | Wings tiled with solar cells, and the mission arithmetic |
 | `src/acdesign/atmosphere.py` | Standard atmosphere, including viscosity |
 | `src/acdesign/data/` | Package data: atmosphere table, AVL keywords, UIUC airfoils and polars, mass budget |
 | `examples/solar_plane/mace0/` | MACE0 model and its comparison with flight tests |
 | `examples/solar_plane/mace2/` | MACE2 design options 1-3, their sweeps and the performance summary |
+| `examples/sitl/` | ArduPlane SITL: calibration flight and fit, the SITL mission and a Lua scripted path against their predictions, telemetry out for the live tool |
+| `examples/february/` | A February mission at the stand-in Chile site: feasibility, Monte Carlo and an optimised plan |
 | `examples/f3a/` | F3A aerobatic model in AVL |
 | `tests/` | pytest suite |
 | `docs/` | Reviews, plans, tasks and the work board |
 | `avl/` | AVL binaries |
+| `packages/` | PyFlightCoach libraries as git submodules (FlightData, ArdupilotLogReader, geometry) |
 
 ## Environment
 
-- Use the conda env `acdesign` (`~/miniforge3/envs/acdesign`). `pyproject.toml`
-  and `uv.lock` also describe the dependencies; change them together.
+- The environment is uv: `pyproject.toml`, `uv.lock` and `.python-version`
+  (3.13). Set it up with `git submodule update --init` and
+  `uv sync --all-extras`; run everything with `uv run`.
 - `.env` sets `AVL_PROGRAM` and `AVL_WORKSPACE`; variables set in the shell win.
   Each example writes its AVL files to its own workspace folder, built from the
   script's folder, so scripts run from any working directory.
 - Run the tests and lint from the repository root:
 
 ```sh
-~/miniforge3/envs/acdesign/bin/python -m pytest -q
-uvx ruff check src tests
+uv run pytest -q
+uv run ruff check src tests
 ```
+
+## PyFlightCoach libraries
+
+`packages/` holds three PyFlightCoach libraries as git submodules: FlightData
+(`flightdata`), ArdupilotLogReader (`ardupilot_log_reader`) and geometry
+(`pfc-geometry`). Under uv they are installed editable from there; a plain pip
+install takes their PyPI releases, at the floors in `pyproject.toml`.
+
+- Change them where a change is general flight-data handling rather than
+  aircraft performance (log and telemetry reading, `Flight`, `State`,
+  `Environment`, geometry).
+- A submodule is a separate repository: work on a branch inside it, run its own
+  tests, commit and push there, then commit the new submodule pointer here.
+  Never leave this repo pointing at a submodule commit that is not pushed.
+- Before `main` here relies on a library change, it has to be merged in that
+  library, released to PyPI, and its floor raised in `pyproject.toml`.
+- The same libraries are also checked out in FCScoreDev; changes reach it
+  through GitHub.
+- The Python libraries stay in public development (the aerobatics work has
+  moved to private Rust versions, but these are kept current). If a push to
+  one is refused by a "frozen" ruleset, ask the user to lift it; don't work
+  around it.
 
 ## Implementation conventions
 

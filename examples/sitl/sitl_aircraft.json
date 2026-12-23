@@ -1,0 +1,8 @@
+{
+  "model": "sitl_plane_model.json",
+  "waypoints": "sitl_mission.waypoints",
+  "battery": {"cells": 3, "capacity": 5.0, "resistance": 0.0145, "chemistry": "lipo", "reserve": 0.2, "name": "SITL 3S 5 Ah"},
+  "propulsion_batteries": [0],
+  "solar_batteries": [],
+  "airspeed_scale": 1.0
+}
