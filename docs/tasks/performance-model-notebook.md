@@ -1,9 +1,8 @@
 ---
 state: needs-check
-code: branch
+code: main
 next: "User: look over the notebook (marimo run examples/solar_plane/mace0/performance_model_m.py)"
-updated: 2026-12-15
-where: "branch mission-model"
+updated: 2026-12-23
 ---
 
 # Notebook: the performance model at a glance

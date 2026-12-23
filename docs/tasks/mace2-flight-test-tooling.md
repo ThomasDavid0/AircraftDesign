@@ -3,7 +3,7 @@ state: needs-check
 code: branch
 next: "User: the as-built dimensions, mass, propulsion, battery and monitors for local/mace2/mace2_as_built.toml; review the pull request"
 updated: 2026-12-22
-where: "branch claude/project-thread-crzk08, on top of pull request 9"
+where: "branch claude/project-thread-crzk08, pull request 13"
 ---
 
 # MACE2 flight-test tooling

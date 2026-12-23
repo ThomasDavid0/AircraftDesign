@@ -1,9 +1,8 @@
 ---
 state: needs-check
-code: branch
-next: "User: put a PyPI token that covers flightdata in the FlightData repo; then agent publishes flightdata 0.3.11 and merges pull request 9 to main. User: try the live dashboard (docs/live.md)"
-updated: 2026-12-22
-where: "branch claude/project-thread-j5p2ae (mission-model plus review fixes)"
+code: main
+next: "User: try the live dashboard (docs/live.md) on SITL or a replay, rerun mace0_replay.py where the MACE0 logs are, and confirm the field setup and test aircraft; then agent: phase 3"
+updated: 2026-12-23
 ---
 
 # Mission model: performance model, mission simulation and live telemetry
@@ -955,8 +954,8 @@ Proposed and going ahead unless you say otherwise:
     (workflow_dispatch) in each. The PyPI versions stay behind until then
     (accepted); the floors are raised once they are published, before this
     branch merges to `main`.
-    2026-12-22: pfc-geometry 0.2.25 is on PyPI and the MAVLink reader is merged
-    to FlightData's `main`; the floors here are raised to 0.2.25 and 0.3.11.
+    2026-12-23: pfc-geometry 0.2.25 and flightdata 0.3.11 (with the MAVLink
+    reader) are on PyPI, and the floors here are raised to them.
 
 12. **Phase 5 accepted** (2026-12-14): the results and the choices behind
     them, as walked through with the user. Among them: the analogue days for
