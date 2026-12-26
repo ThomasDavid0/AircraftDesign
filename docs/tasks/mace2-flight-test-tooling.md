@@ -69,7 +69,7 @@ MACE0's. Added ([flight_test.md](../flight_test.md) is the procedure):
 The simulated day also went wrong on purpose, and these were found and fixed:
 
 - A telemetry dropout was drawn as a straight line and counted as steady flight: with a
-  fifth of the telemetry missing, it added 35 false windows to 218 and put the airspeed
+  fifth of the telemetry missing, it added 79 false windows to 274 and put the airspeed
   scale out by 1%. The gap is now left out of the fit, the charts and the calibration.
 - With the solar monitor missing the live page stayed empty for the whole flight. It now
   goes on without it, with an alarm.
