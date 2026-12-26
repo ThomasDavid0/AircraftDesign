@@ -65,6 +65,9 @@ MACE0's. Added ([flight_test.md](../flight_test.md) is the procedure):
   drag 1.15 times the model's (1.15 put in) and the airspeed scale the simulator's own
   truth gives (1.065). SITL's motor current is not a propeller's, so its propulsion
   fit says nothing about ours.
+- On that day's powered flight, with 165 s of dropouts and the live tool killed and restarted
+  in the air, the page ended at 84% charge, as the simulated pack did. The laptop's
+  recording and the `.bin` gave the same drag, airspeed scale (1.064, 1.065) and load ratio (1.31, 1.30).
 
 The simulated day also went wrong on purpose, and these were found and fixed:
 
