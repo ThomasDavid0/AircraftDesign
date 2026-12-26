@@ -7,6 +7,7 @@ from acdesign.performance.propeller import (
     INCH,
     ConstantPropeller,
     MomentumPropeller,
+    PitchPropeller,
     Propeller,
     TablePropeller,
 )
@@ -83,6 +84,40 @@ def test_momentum_rpm_is_close_to_apc(apc16):
     prop = MomentumPropeller(16 * INCH, 10 * INCH)
     rpm = prop.operate(15, 20, HIGH)["rpm"]
     assert rpm == approx(apc16.operate(15, 20, HIGH)["rpm"][0], rel=0.25)
+
+
+def test_pitch_prop_against_the_wind_tunnel():
+    # Aero-Naut CAM folding 12x6 at 4027 rpm, UIUC Propeller Data Site volume 3 (ancf_12x6_0723od_4027)
+    J, Ct, Cp = np.array(
+        [[0.202735, 0.070253, 0.030724], [0.351502, 0.051744, 0.027392], [0.471244, 0.031684, 0.021385],
+         [0.534057, 0.019473, 0.016508], [0.562822, 0.013788, 0.013934]]
+    ).T  # fmt: skip
+    n, D = 4027 / 60, 12 * INCH
+    op = PitchPropeller(D, 6 * INCH).operate(Ct * SL.rho * n**2 * D**4, J * n * D, SL)
+    assert op["prop_in_range"].all()
+    assert op["shaft_power"] == approx(Cp * SL.rho * n**3 * D**5, rel=0.12)
+    assert op["rpm"] == approx(4027, rel=0.06)
+
+
+def test_pitch_prop_loses_efficiency_when_lightly_loaded():
+    # MACE0's level flight: about 2 N per 12x6 prop at 16 m/s
+    T = np.array([2.0, 8.0])
+    pitch = PitchPropeller(12 * INCH, 6 * INCH).operate(T, 16.0, SL)["eta_prop"]
+    momentum = MomentumPropeller(12 * INCH).operate(T, 16.0, SL)["eta_prop"]
+    assert pitch[0] < pitch[1] - 0.03
+    assert pitch[0] < 0.9 * momentum[0]
+
+
+def test_pitch_prop_at_no_thrust():
+    op = PitchPropeller(12 * INCH, 6 * INCH).operate([0.0, 0.0], [0.0, 16.0], SL)
+    assert op["shaft_power"][0] == 0  # standing still
+    assert op["shaft_power"][1] > 0  # turned at the rpm of zero thrust
+    assert not op["prop_in_range"].any()
+
+
+def test_pitch_prop_flags_points_outside_its_fit():
+    op = PitchPropeller(16 * INCH, 10 * INCH).operate([10.0, 0.5, 60.0, 250.0], [20.0, 20.0, 10.0, 28.0], SL)
+    assert op["prop_in_range"].tolist() == [True, False, False, False]
 
 
 def test_dc_motor_worked_case():
