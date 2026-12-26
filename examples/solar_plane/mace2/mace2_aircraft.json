@@ -1,0 +1,33 @@
+{
+  "model": "mace2_predicted.json",
+  "mass": 9.5,
+  "battery": {
+    "cells": 8,
+    "capacity": 16.2,
+    "resistance": 0.03,
+    "chemistry": "li-ion",
+    "reserve": 0.3,
+    "name": "MACE2 8S 16.2 Ah"
+  },
+  "propulsion_batteries": [
+    0
+  ],
+  "solar_batteries": [
+    1
+  ],
+  "airspeed_scale": 1.0,
+  "props": {
+    "n": 1,
+    "diameter": 0.4699
+  },
+  "unconfirmed": [
+    "wing",
+    "tail",
+    "bodies",
+    "mass",
+    "propulsion",
+    "solar",
+    "battery",
+    "autopilot"
+  ]
+}

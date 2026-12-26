@@ -56,7 +56,7 @@ def sources() -> list[Path]:
 
 
 def parse(path: Path) -> dict:
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     match = re.match(r"---\n(.*?)\n---\n", text, re.DOTALL)
     if not match:
         raise ValueError("no header")
@@ -91,7 +91,7 @@ def streams(items: list[dict]) -> list[dict]:
     the number of its issue; scripts/streams_sync.py keeps both up to date.
     """
     by_name = {i["link"].removesuffix(".md"): i for i in items}
-    found = tomllib.loads(STREAMS.read_text()).get("stream", [])
+    found = tomllib.loads(STREAMS.read_text(encoding="utf-8")).get("stream", [])
     for stream in found:
         missing = {"name", "next", "where", "items"} - stream.keys()
         if missing:
@@ -237,11 +237,11 @@ def main() -> int:
     if sum(s["status"] == "Now" for s in found) > NOW_LIMIT:
         print(f"warning: more than {NOW_LIMIT} streams in Now", file=sys.stderr)
     if "--check" in args:
-        if not BOARD.exists() or BOARD.read_text() != board:
+        if not BOARD.exists() or BOARD.read_text(encoding="utf-8") != board:
             print("docs/STATUS.md is out of date", file=sys.stderr)
             return 1
     else:
-        BOARD.write_text(board)
+        BOARD.write_text(board, encoding="utf-8")
     return 0
 
 

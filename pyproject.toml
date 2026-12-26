@@ -9,7 +9,7 @@ dependencies = [
     "loguru>=0.7",
     "numpy>=2.0",
     "pandas>=2.3.2",
-    "pfc-geometry>=0.2.20",
+    "pfc-geometry>=0.2.25",
     "plotly>=6.0",
     "python-dotenv>=1.0",
     "scipy>=1.16.2",
@@ -18,17 +18,52 @@ dependencies = [
 
 [project.optional-dependencies]
 examples = ["marimo>=0.20"]
+# PyFlightCoach (packages/, as git submodules); flightdata needs pandas 3
+flight = ["flightdata[dataflash]>=0.3.11", "ardupilot-log-reader[pymavlink]>=0.4.2"]
+# the mission simulator; its environment and output are flightdata and geometry
+# types (Air.isa, WindModel.table)
+mission = [
+    "pvlib>=0.16.1",
+    "acdesign[flight]",
+]
+# the live tool: MAVLink in, a local Dash page out (works offline)
+live = [
+    "dash>=3.0",
+    "acdesign[mission]",
+]
+
+[project.scripts]
+acdesign-live = "acdesign.live.app:main"
+acdesign-cards = "acdesign.flighttest.cards:main"
+acdesign-check = "acdesign.flighttest.check:main"
+acdesign-fit = "acdesign.flighttest.fit:main"
+acdesign-rehearse = "acdesign.flighttest.rehearse:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 
+# Under uv the PyFlightCoach libraries come from the submodules in packages/,
+# editable; pip installs take the PyPI releases above. Before main relies on an
+# unreleased change in one of them, release it and raise the floor above.
+[tool.uv.sources]
+flightdata = { path = "packages/FlightData", editable = true }
+ardupilot-log-reader = { path = "packages/ArdupilotLogReader", editable = true }
+pfc-geometry = { path = "packages/geometry", editable = true }
+
 [dependency-groups]
 dev = [
     "pytest>=8.3.3",
     "ruff>=0.6",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore:DatetimeIndex.dayofyear is deprecated"]
+
+[tool.ruff]
+extend-exclude = ["packages"]
 
 [tool.ruff.lint]
 select = ["F", "E9", "B", "PLE", "UP"]
