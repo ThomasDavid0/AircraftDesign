@@ -3,7 +3,9 @@
 For each end ("low", "likely", "high" battery power) the mission is simulated
 and checked:
 
-- the battery at landing against the reserve (state of charge and Wh above it);
+- the battery at landing against the reserve (state of charge and Wh above it),
+  and at its lowest in flight (soc_min, min_margin_wh): a solar aircraft can go
+  below the reserve and recharge, which is reported but not a failure;
 - the point of no return: the last time at which the energy left, less the
   reserve, still takes the aircraft home from where it is (at the cruise
   airspeed, against the wind at its height, then down; no solar power counted);
@@ -139,7 +141,7 @@ def feasibility(
         problems = sorted({p for ps in lg.problems if ps for p in ps.split(", ")})
         if s["reason"] != "mission complete":
             problems.insert(0, s["reason"])
-        if margin < 0:
+        if not margin >= 0:  # NaN too: no power for part of the flight is not a pass
             problems.insert(0, "lands below the reserve")
         summary.append(
             dict(
@@ -151,6 +153,8 @@ def feasibility(
                 energy_solar_wh=s["energy_solar"],
                 energy_battery_wh=s["energy_battery"],
                 soc_end=s["soc_end"],
+                soc_min=s["soc_min"],
+                min_margin_wh=sim.battery.energy_between(0, s["soc_min"]) - reserve_wh,
                 reserve=sim.battery.reserve,
                 margin_wh=margin,
                 point_of_no_return_min=(pnr - t0) / 60,

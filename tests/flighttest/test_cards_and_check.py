@@ -219,3 +219,31 @@ def test_git_ignores_the_work_data():
     if r.returncode == 128:
         pytest.skip("not a git checkout")
     assert r.stdout.split() == paths
+
+
+def test_airspeeds_the_autopilot_would_ignore_fail_the_check(ac, mission):
+    """ArduPlane ignores a DO_CHANGE_SPEED outside AIRSPEED_MIN to AIRSPEED_MAX."""
+    legs = read_waypoints(mission).legs()
+    v = sorted({leg.airspeed for leg in legs if isinstance(leg, SetSpeed)})
+    limits = lambda lo, hi: by_name(check.check_airspeeds(ac, legs, check.SimSettings(), dict(AIRSPEED_MIN=lo, AIRSPEED_MAX=hi)))  # noqa: E731
+    assert limits(v[0], v[-1]) == {}
+    assert f"{v[-1]:g} m/s, outside" in limits(v[0], v[-1] - 1)["airspeeds"].text
+    assert limits(v[0] + 0.5, 30)["airspeeds"].status == check.FAIL
+    assert "stall" in limits(8.0, 30)["airspeeds"].text  # the model's is at 7.8
+
+
+def test_the_check_allows_for_an_unflown_model(ac, mission):
+    m, launch = read_waypoints(mission), pd.Timestamp("2027-01-05 12:00", tz="UTC")
+    c = by_name(check.check_mission(ac, m, Site(52.0, -1.0, 100.0), launch, params={"ROLL_LIMIT_DEG": 30.0}))
+    likely, twice = (int(c[f"mission, {k}"].text.split("at ")[1].split("%")[0]) for k in ("likely", "twice the power"))
+    assert twice < likely - 5
+    assert any("no motor power limit" in x.text for x in check.check_model(ac))
+
+
+def test_a_sensor_that_misreads_is_in_the_card(ac):
+    """True over logged 0.95: the sensor reads high, so the stall shows at a higher airspeed."""
+    from dataclasses import replace
+
+    high = replace(ac, setup=replace(ac.setup, airspeed_scale=0.95))
+    row = lambda t: float(next(x for x in t.splitlines() if x.startswith("| Stall, wings")).split("|")[2])  # noqa: E731
+    assert row(cards.to_markdown(high)) == approx(row(cards.to_markdown(ac)) / 0.95, abs=0.1)

@@ -85,6 +85,8 @@ def replay(
     t0 = float(state.t.iloc[0]) if t0 is None else t0
     mask = airborne(state) if mask is None else np.asarray(mask, bool)
     s = state[mask & known_samples(state)].reset_index(drop=True)
+    if len(s) < 2:
+        raise ValueError("nothing to replay: no measured samples of the flight (telemetry dropouts, or too low a rate)")
     dt = float(np.median(np.diff(s.t)))
     n = max(int(round(smooth / dt)), 1)
     sm = lambda c: s[c].rolling(n, center=True, min_periods=1).mean()  # noqa: E731
@@ -105,11 +107,21 @@ def replay(
     return out
 
 
+def _follows(a: pd.Series, b: pd.Series) -> float:
+    """The correlation of a with b, 0 where one of them doesn't change."""
+    return float(np.corrcoef(a, b)[0, 1]) if a.std() > 1e-6 and b.std() > 1e-6 else 0.0
+
+
 def monitor_faults(rep: pd.DataFrame, solar_measured: bool = True, min_time: float = 60.0) -> list[str]:
     """What a replay says is wrong with the battery monitors rather than the
     aircraft, from the samples with the motor on: the propulsion and the solar
-    monitor the wrong way round, or one that reads nothing or backwards."""
-    d = rep[~rep.motor_off.astype(bool)].dropna(subset=["power_prop", "power_solar", "load_likely", "solar_likely"])
+    monitor the wrong way round, or one that reads nothing or backwards. The
+    levels alone don't show them swapped (an aircraft that needs half as much power
+    again under a cloudy sky looks the same), so the solar monitor also has to
+    follow the modelled load, motor on and off, better than the propulsion one."""
+    used = ["power_prop", "power_solar", "load_likely"] + (["solar_likely"] if solar_measured else [])
+    known = rep.dropna(subset=used)
+    d = known[~known.motor_off.astype(bool)]
     if len(d) < 2 or len(d) * float(np.median(np.diff(d.t))) < min_time:
         return []
     miss = lambda a, b: float((d[a] - d[b]).abs().mean())  # noqa: E731
@@ -117,7 +129,8 @@ def monitor_faults(rep: pd.DataFrame, solar_measured: bool = True, min_time: flo
     model_load, model_solar = float(d.load_likely.mean()), float(d.solar_likely.mean())
     if solar_measured:
         as_set = miss("power_prop", "load_likely") + miss("power_solar", "solar_likely")
-        if miss("power_solar", "load_likely") + miss("power_prop", "solar_likely") < 0.5 * as_set:
+        if (miss("power_solar", "load_likely") + miss("power_prop", "solar_likely") < 0.5 * as_set
+                and _follows(known.power_solar, known.load_likely) > _follows(known.power_prop, known.load_likely)):  # fmt: skip
             return [f"the battery monitors look the wrong way round: the propulsion one reads {load:.0f} W and the solar one {solar:.0f} W, "
                     f"where the model has {model_load:.0f} W and {model_solar:.0f} W. Check propulsion_batteries and solar_batteries in the "
                     "aircraft file"]  # fmt: skip
