@@ -1,19 +1,22 @@
 """Where MACE0's performance gap comes from, and which correction carries over.
 
-Backs docs/plans/mace0-performance-gap.md. Uses only what is in the repository:
-APC's tables, the committed sweeps and the published figures of the fitted
-flight model. No flight logs.
+Backs docs/plans/mace0-performance-gap.md. Uses UIUC's
+propeller wind-tunnel tests (downloaded once), APC's tables, the committed
+sweeps and the published figures of the fitted flight model. No flight logs.
 
-1. The constants of propeller.PitchPropeller: fitted to the three APC tables,
-   and the error on each prop when it is left out of the fit.
+1. The constants of propeller.PitchPropeller: fitted to UIUC's measured
+   props, and the error on each prop when it is left out of the fit.
 2. MACE0's level-flight power, term by term, against the flight-fitted model.
 3. The MACE2 options with the same prop model.
 4. Made-up flights of a MACE0 whose props and motors are known: the corrections
    fitted to them, then used to predict the power of a MACE2 at 6000 m.
 
-    uv run python docs/review_scripts/prop_light_load.py     (about 20 s)
+    uv run python docs/review_scripts/prop_light_load.py     (about 20 s, plus the first download)
 """
 
+import re
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +34,7 @@ from acdesign.performance.propulsion import DCMotor
 SOLAR = Path(__file__).parents[2] / "examples" / "solar_plane"
 SL, KENYA, HIGH = (Atmosphere.alt(h) for h in (0, 1800, 6000))
 APC = {name: (TablePropeller.load(name), pitch * INCH) for name, pitch in (("12x6E", 6), ("16x10E", 10), ("21x13E", 13))}
+CACHE = Path.home() / ".cache" / "acdesign" / "uiuc_props"  # the downloaded wind-tunnel files
 AVIONICS = 12.0  # W on the propulsion batteries with the motor off, measured on MACE0
 
 # MACE0 and the flight model fitted to its logs (docs/plans/mission-model.md, 2026-12-15)
@@ -42,34 +46,64 @@ FLOWN = MomentumPropulsion(2, D0, 0.49, 48.0, AVIONICS)
 # --- 1. the prop constants -----------------------------------------------------------
 
 
-def apc_points() -> pd.DataFrame:
-    V, tc = np.meshgrid(np.arange(10, 31, 2.0), [0.015, 0.03, 0.05, 0.08, 0.12, 0.2, 0.35, 0.6, 1.0, 1.6, 2.2])
-    V, tc, out = V.ravel(), tc.ravel(), []
-    for name, (prop, pitch) in APC.items():
-        for atm in (SL, Atmosphere.alt(3000), HIGH):
-            T = tc * atm.rho * V**2 * prop.diameter**2
-            op = prop.operate(T, V, atm)
-            out.append(pd.DataFrame(dict(name=name, D=prop.diameter, pitch=pitch, rho=atm.rho, mu=atm.mu, V=V, T=T, tc=tc,
-                                         P=op["shaft_power"], n=op["rpm"] / 60)))  # fmt: skip
+UIUC = "https://m-selig.ae.illinois.edu/props/volume-{}/"
+CONSTANTS = ("CT_SLOPE", "J0_PER_PITCH", "J0_CAMBER", "BLADE_CP", "BLADE_RE_EXPONENT")
+
+
+def _get(url: str, name: str) -> Path:
+    f = CACHE / name
+    if not f.exists():
+        CACHE.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(url, timeout=30) as r:
+            f.write_bytes(r.read())
+    return f
+
+
+def uiuc_points() -> pd.DataFrame:
+    """UIUC's wind-tunnel points of the Aero-Naut CAM folding (ancf) and APC Thin
+    Electric (apce) props of 10-19 in with pitch / D below 0.8."""
+    files = {}
+    for v in (1, 2, 3, 4):
+        page = _get(UIUC.format(v) + f"propDB-volume-{v}.html", f"volume-{v}.html").read_text(errors="replace")
+        for f in re.findall(r'data/((?:ancf|apce)_[^"\s>]*\.txt)', page):
+            m = re.fullmatch(r"(ancf|apce)_([\d.]+)x([\d.]+)_\w+_(\d+)\.txt", f)
+            if m and "static" not in f and "geom" not in f and 10 <= float(m[2]) < 20:
+                files[f] = (UIUC.format(v) + "data/" + f, *m.groups())
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda kv: _get(kv[1][0], kv[0]), files.items()))
+    out = []
+    for f, (_, make, D, p, rpm) in files.items():
+        pitch = float(p) / (10 if float(p) > 20 else 1)  # "65" is 6.5 in
+        d = pd.read_csv(CACHE / f, sep=r"\s+", skiprows=1, names=["J", "Ct", "Cp", "eta"]).apply(pd.to_numeric, errors="coerce")
+        out.append(d.assign(make=make, name=f"{make} {D}x{pitch:g}", D=float(D) * INCH, pitch=pitch * INCH, n=float(rpm) / 60))
     d = pd.concat(out, ignore_index=True).dropna()
-    return d[np.pi * d.n * d.D < 200].reset_index(drop=True)  # tip speed, m/s
+    d["tc"] = d.Ct / d.J**2
+    d = d[d.tc.between(*pr.PITCH_PROP_LOADING) & (d.pitch / d.D < 0.8) & (d.n * 60 > 1900)].reset_index(drop=True)
+    # the coefficients do not depend on the test's density, except through Re: taken as standard
+    d["rho"], d["mu"] = SL.rho, SL.mu
+    d["V"] = d.J * d.n * d.D
+    d["T"], d["P"] = d.Ct * d.rho * d.n**2 * d.D**4, d.Cp * d.rho * d.n**3 * d.D**5
+    return d
 
 
 def model_errors(d: pd.DataFrame, c) -> tuple[np.ndarray, np.ndarray]:
-    """log(model / table) of the rpm and the power, with constants c."""
-    old = pr.CT_SLOPE, pr.J0_PER_PITCH, pr.BLADE_CP, pr.BLADE_RE_EXPONENT
-    pr.CT_SLOPE, pr.J0_PER_PITCH, pr.BLADE_CP, pr.BLADE_RE_EXPONENT = c
+    """log(model / measured) of the rpm and the power, with constants c."""
+    old = [getattr(pr, k) for k in CONSTANTS]
     try:
+        for k, v in zip(CONSTANTS, c):
+            setattr(pr, k, v)
         n = pr.pitch_prop_rps(d["T"], d.V, d.rho, d.D, d.pitch)
         P = pr.pitch_prop_power(d["T"], d.V, d.rho, d.mu, d.D, d.pitch)
     finally:
-        pr.CT_SLOPE, pr.J0_PER_PITCH, pr.BLADE_CP, pr.BLADE_RE_EXPONENT = old
+        for k, v in zip(CONSTANTS, old):
+            setattr(pr, k, v)
     return np.log(n / d.n).to_numpy(), np.log(P / d.P).to_numpy()
 
 
 def fit_constants(d: pd.DataFrame) -> np.ndarray:
-    a = least_squares(lambda x: model_errors(d, [*x, 0.016, -0.45])[0], [0.17, 1.26]).x
-    b = least_squares(lambda x: model_errors(d, [*a, *x])[1], [0.01, -0.4]).x
+    kw = dict(loss="soft_l1", f_scale=0.05)
+    a = least_squares(lambda x: model_errors(d, [*x, 0.02, -0.7])[0], [0.18, 1.0, 0.14], **kw).x
+    b = least_squares(lambda x: model_errors(d, [*a, *x])[1], [0.02, -0.7], **kw).x
     return np.r_[a, b]
 
 
@@ -78,20 +112,24 @@ def rms(x):
 
 
 def constants():
-    d = apc_points()
+    d = uiuc_points()
     c = fit_constants(d)
     en, ep = model_errors(d, c)
-    print(f"Ct slope, J0 per pitch/D, blade Cp, Re exponent: {c.round(4)} ({len(d)} points)")
-    print(f"power {rms(ep):.3f} rms, {abs(ep).max():.3f} worst; rpm {rms(en):.3f} rms, {abs(en).max():.3f} worst")
-    for name in APC:
-        out = d.name == name
-        e = model_errors(d[out], fit_constants(d[~out]))[1]
-        print(f"  {name} left out of the fit: its power {rms(e):.3f} rms, {abs(e).max():.3f} worst")
-    d["old"] = d["T"] * (d.V + (-d.V + np.sqrt(d.V**2 + 8 * d["T"] / (d.rho * np.pi * d.D**2))) / 2) / 0.8 / d.P
-    d["new"] = np.exp(model_errors(d, c)[1])
-    d["eta"] = d["T"] * d.V / d.P
-    print("\nBy loading T / (rho V^2 D^2): APC efficiency, and model / APC power (old = MomentumPropeller)")
-    print(d.groupby(["tc", "name"])[["eta", "old", "new"]].median().unstack().round(2).to_string())
+    reynolds = d.rho * d.n * d.D**2 / d.mu
+    print(f"{', '.join(CONSTANTS)}: {c.round(4)}\n({len(d)} points, {d.name.nunique()} props, rho n D^2 / mu {reynolds.min():.3g} to {reynolds.max():.3g})")
+    print(f"power {rms(ep):.3f} rms; rpm {rms(en):.3f} rms")
+    held = np.concatenate([model_errors(d[d.name == p], fit_constants(d[d.name != p]))[1] for p in d.name.unique()])
+    print(f"each prop left out of the fit in turn: power {rms(held):.3f} rms, 10th and 90th percentiles "
+          f"{np.quantile(held, 0.1):+.3f}, {np.quantile(held, 0.9):+.3f}")  # fmt: skip
+    old = MomentumPropeller(1.0)
+    vi = (-d.V + np.sqrt(d.V**2 + 8 * d["T"] / (d.rho * np.pi * d.D**2))) / 2
+    d["old"], d["new"] = d["T"] * (d.V + vi) / old.profile_efficiency[1] / d.P, np.exp(ep)
+    d["loading"] = pd.cut(d.tc, [0.015, 0.04, 0.08, 0.15, 0.4, 2.2])
+    print("\nBy loading T / (rho V^2 D^2): measured efficiency, and model / measured power (old = MomentumPropeller)")
+    print(d.groupby(["loading", "make"], observed=True)[["eta", "old", "new"]].median().unstack().round(2).to_string())
+    cam = d[(d.name == "ancf 12x6")]
+    print("\nThe folding CAM 12x6 alone")
+    print(cam.groupby("loading", observed=True)[["eta", "old", "new"]].median().round(2).to_string())
 
 
 # --- 2. MACE0 -----------------------------------------------------------------------
@@ -124,7 +162,7 @@ def mace0():
         measured[label] = pd.DataFrame(dict(
             V=u, thrust=T, today=old, prop=prop, apc_table=apc, prop_elec=prop + AVIONICS, plus_motor=mid,
             motor_low=full.min(0), motor_high=full.max(0), flown=flown, gap_closed=(mid - old) / (flown - old),
-            closed_no_motor=(prop + AVIONICS - old) / (flown - old), eta=T * u / mid,
+            factor_left=(flown - AVIONICS) / prop,
         ))  # fmt: skip
         print(f"\nMACE0 level flight at sea level, {label}: battery power (W)")
         print(measured[label].round(2).to_string(index=False))
@@ -132,7 +170,7 @@ def mace0():
 
 def mace2():
     """What the pitch prop does to the MACE2 options' power (6000 m, motor 0.85)."""
-    print("\nMACE2 at 6000 m: battery power (W) today and with the pitch prop, 12 W of electronics and one factor")
+    print("\nMACE2 at 6000 m: battery power today (W), and over it: the pitch prop, then with 12 W of electronics and a factor")
     rows = []
     for option, (S, D, p, T_climb, V_climb) in {1: (2.18, 16, 10, 21.8, 11), 2: (2.79, 21, 12, 26.9, 12), 3: (2.38, 16, 10, 25.0, 12)}.items():
         cd = pd.read_csv(SOLAR / "mace2" / f"mace2_option{option}.csv").set_index("u").cd
@@ -142,7 +180,7 @@ def mace2():
         today = MomentumPropeller(D * INCH).operate(T, V, HIGH)["shaft_power"] / 0.85
         new = PitchPropeller(D * INCH, p * INCH).operate(T, V, HIGH)["shaft_power"] / 0.85
         rows.append(pd.DataFrame(dict(option=option, V=V, thrust=T, today=today, loading=T / (HIGH.rho * V**2 * (D * INCH) ** 2),
-                                      prop=new / today, factor_1_0=(new + AVIONICS) / today, factor_1_3=(1.3 * new + AVIONICS) / today)))  # fmt: skip
+                                      prop=new / today, factor_1_15=(1.15 * new + AVIONICS) / today, factor_1_5=(1.5 * new + AVIONICS) / today)))  # fmt: skip
     print(pd.concat(rows).round(2).to_string(index=False))
 
 
@@ -166,9 +204,9 @@ def transfer(n_flights=200, seed=1):
     cases += ["MACE0 6000 m, 22 m/s", "MACE0 6000 m, 27 m/s", "MACE0 6000 m, climb"]
     rows, fits = [], []
     for _ in range(n_flights):
-        # the unknown hardware: how much worse than APC the props are (partly shared by the two
-        # aircraft), the real pitch against the nominal, and the motors
-        shared = rng.uniform(1.0, 1.25)
+        # the unknown hardware: the props' power over APC's tables (measured
+        # props are about 0.85-0.95; mostly shared by the two aircraft), the real pitch against the nominal, and the motors
+        shared = rng.uniform(0.8, 1.15)
         f0, f2 = shared * rng.uniform(0.95, 1.05, 2)
         pitch_error = rng.uniform(0.93, 1.07)
         loss = lambda: (rng.uniform(0.02, 0.07), rng.uniform(0.04, 0.15))  # noqa: E731

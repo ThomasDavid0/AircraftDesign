@@ -23,6 +23,6 @@ rerun the powered windows with the DC motor model, then decide between leaving t
 an installed-efficiency calibration (about 0.73) or a wider band. The user chose to leave it
 for now (2026-12-07).
 
-Update 2026-12-26: the gap no longer waits for this. Most of it is the props being lightly loaded,
+Update 2026-12-26: the gap no longer waits for this. About half of it is the props being lightly loaded, the electronics and part-load motors,
 and the rest can be fitted to the flights ([mace0-performance-gap.md](../plans/mace0-performance-gap.md)).
 The hardware would still replace the assumed motors there.

@@ -86,17 +86,17 @@ def test_momentum_rpm_is_close_to_apc(apc16):
     assert rpm == approx(apc16.operate(15, 20, HIGH)["rpm"][0], rel=0.25)
 
 
-@pytest.mark.parametrize("name, pitch", [("12x6E", 6), ("16x10E", 10), ("21x13E", 13)])
-@pytest.mark.parametrize("atm", [SL, HIGH])
-def test_pitch_prop_is_close_to_apc_at_every_loading(name, pitch, atm):
-    apc = TablePropeller.load(name)
-    V, loading = (a.ravel() for a in np.meshgrid([12.0, 20.0, 28.0], [0.03, 0.06, 0.2, 1.0]))
-    T = loading * atm.rho * V**2 * apc.diameter**2
-    table, op = apc.operate(T, V, atm), PitchPropeller(apc.diameter, pitch * INCH).operate(T, V, atm)
-    ok = table["prop_in_range"] & op["prop_in_range"]
-    assert ok.sum() >= 9
-    assert op["shaft_power"][ok] == approx(table["shaft_power"][ok], rel=0.12)
-    assert op["rpm"][ok] == approx(table["rpm"][ok], rel=0.08)
+def test_pitch_prop_against_the_wind_tunnel():
+    # Aero-Naut CAM folding 12x6 at 4027 rpm, UIUC Propeller Data Site volume 3 (ancf_12x6_0723od_4027)
+    J, Ct, Cp = np.array(
+        [[0.202735, 0.070253, 0.030724], [0.351502, 0.051744, 0.027392], [0.471244, 0.031684, 0.021385],
+         [0.534057, 0.019473, 0.016508], [0.562822, 0.013788, 0.013934]]
+    ).T  # fmt: skip
+    n, D = 4027 / 60, 12 * INCH
+    op = PitchPropeller(D, 6 * INCH).operate(Ct * SL.rho * n**2 * D**4, J * n * D, SL)
+    assert op["prop_in_range"].all()
+    assert op["shaft_power"] == approx(Cp * SL.rho * n**3 * D**5, rel=0.12)
+    assert op["rpm"] == approx(4027, rel=0.06)
 
 
 def test_pitch_prop_loses_efficiency_when_lightly_loaded():
@@ -105,7 +105,7 @@ def test_pitch_prop_loses_efficiency_when_lightly_loaded():
     pitch = PitchPropeller(12 * INCH, 6 * INCH).operate(T, 16.0, SL)["eta_prop"]
     momentum = MomentumPropeller(12 * INCH).operate(T, 16.0, SL)["eta_prop"]
     assert pitch[0] < pitch[1] - 0.03
-    assert pitch[0] < 0.8 * momentum[0]
+    assert pitch[0] < 0.9 * momentum[0]
 
 
 def test_pitch_prop_at_no_thrust():
@@ -116,7 +116,7 @@ def test_pitch_prop_at_no_thrust():
 
 
 def test_pitch_prop_flags_points_outside_its_fit():
-    op = PitchPropeller(16 * INCH, 10 * INCH).operate([10.0, 0.5, 60.0, 130.0], [20.0, 20.0, 10.0, 28.0], SL)
+    op = PitchPropeller(16 * INCH, 10 * INCH).operate([10.0, 0.5, 60.0, 250.0], [20.0, 20.0, 10.0, 28.0], SL)
     assert op["prop_in_range"].tolist() == [True, False, False, False]
 
 
