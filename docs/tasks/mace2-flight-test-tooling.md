@@ -1,9 +1,9 @@
 ---
 state: needs-check
-code: branch
-next: "User: the as-built dimensions, mass, propulsion, battery and monitors for local/mace2/mace2_as_built.toml; review the pull request"
+code: main
+next: "User: the as-built dimensions, mass, propulsion, battery and monitors for local/mace2/mace2_as_built.toml; set AIRSPEED_MIN and AIRSPEED_MAX to hold the card's airspeeds"
 updated: 2026-12-26
-where: "branch claude/project-thread-crzk08, pull request 13"
+where: "main, from pull requests 13 and 14"
 ---
 
 # MACE2 flight-test tooling

@@ -1,9 +1,9 @@
 ---
-state: needs-check
-code: branch
-next: "User: review the pull request (it goes on top of 13), and set AIRSPEED_MIN and AIRSPEED_MAX to hold the card's airspeeds"
+state: done
+code: main
+next: "Nothing left here: the open points below wait for the flight tests"
 updated: 2026-12-26
-where: "branch claude/project-thread-pgjn85, based on claude/project-thread-crzk08"
+where: "main, pull request 14"
 ---
 
 # Independent review of the MACE2 flight-test tooling
