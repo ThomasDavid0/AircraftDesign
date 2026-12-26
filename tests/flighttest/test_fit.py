@@ -149,3 +149,18 @@ def test_the_field_temperature_sets_the_density(ac):
 
     fit.analyse_state("t.bin", make, ac.model, ac.setup, ac.mass, temperature=isa_temperature(100.0) - 273.15 + 15)
     assert seen[-1] == approx(15, abs=0.1)
+
+
+def test_low_solar_blames_the_cells_only_when_the_monitor_works(ac):
+    """The note tells the user to lower cell_power, so a missing or dead solar monitor must not raise it."""
+    make = flight(truth(ac.model))
+
+    def notes(factor, setup=ac.setup):
+        log = fit.analyse_state("s.bin", lambda s: make(s).assign(power_solar=lambda d: factor * d.power_solar),
+                                ac.model, setup, ac.mass, UTC)  # fmt: skip
+        return log.notes
+
+    assert any("lower cell_power" in n for n in notes(0.6))
+    assert not any("lower cell_power" in n for n in notes(0.0, replace(ac.setup, solar_batteries=())))
+    dead = notes(0.0)
+    assert any("not measuring" in n for n in dead) and not any("lower cell_power" in n for n in dead)

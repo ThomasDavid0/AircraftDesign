@@ -156,7 +156,9 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
         env = replay_environment(state, utc)
     along = replay(model, state, env, mass, mask=fly)
     rep = replay_summary(along)
-    notes += monitor_faults(along, solar_measured=env is not None and bool(setup.solar_batteries))
+    solar_measured = env is not None and bool(setup.solar_batteries)
+    faults = monitor_faults(along, solar_measured=solar_measured)
+    notes += faults
     try:
         resistance = fit_resistance(d)["resistance"]
         if not 0 < resistance < 1:
@@ -170,7 +172,8 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
     # the motor's most power: the median at full throttle, as the peak is the spin-up's
     at_full = d.power_prop[d.throttle >= FULL_THROTTLE]
     full_time = len(at_full) * float(np.median(np.diff(d.t)))
-    if np.isfinite(rep["solar_ratio"]) and rep["solar_ratio"] < LOW_SOLAR:
+    # with a monitor that looks wrong the ratio says nothing about the cells
+    if solar_measured and not faults and np.isfinite(rep["solar_ratio"]) and rep["solar_ratio"] < LOW_SOLAR:
         notes.append(f"the solar power was {rep['solar_ratio']:.2f} of the clear-sky model's. The fitted models keep the "
                      "predicted cells, so if the sky was clear, plans made with them count on too much: lower cell_power")  # fmt: skip
     summary = rep | dict(
