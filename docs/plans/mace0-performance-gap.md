@@ -60,7 +60,7 @@ longer hides the light-load loss.
 
 ## Which correction carries over to MACE2
 
-200 made-up MACE0s with random motors, props 0-31% worse than APC, a pitch error of 7%, a 10%
+200 made-up MACE0s with random motors, props from 5% better to 31% worse than APC, a pitch error of up to 7%, a 10%
 error in the drag and noise like the flights'. Each correction is fitted at sea level, then
 used to predict a MACE2 (16x10, option 1's drag) at 6000 m whose props share most of the same shortfall:
 

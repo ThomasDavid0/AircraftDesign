@@ -39,7 +39,6 @@ from .model import (
     TablePolar,
     TablePropulsion,
 )
-from .propeller import pitch_prop_power
 
 QUANTILES = {"low": 0.1, "likely": 0.5, "high": 0.9}
 # The propulsion table's grid: altitude (m), airspeed (m/s), thrust (N)
