@@ -12,9 +12,9 @@ Makes three models (acdesign.performance.model.PerformanceModel):
 
 The flight and hybrid models are also fitted with PitchPropulsion (named
 "flight-pitch" and "hybrid-pitch", compared but not saved), which keeps the
-drag of the lightly loaded props apart from the motor's losses. Whether they
-match CHECK_LOGS, at a lower density, better than the momentum fits is the test
-of docs/plans/mace0-performance-gap.md.
+drag of the lightly loaded props apart from the motor's losses. They match
+CHECK_LOGS no better than the momentum fits
+(docs/plans/mace0-performance-gap.md).
 
 The flight and hybrid models are saved to flight_test_data/ next to this script
 (not in the repository: the logs are work data). Each model is then compared

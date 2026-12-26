@@ -1,7 +1,7 @@
 ---
-state: needs-check
+state: needs-decision
 code: branch
-next: "User: run mace0_model.py where the MACE0 logs are and compare the pitch rows with the others on kenya_1; then decide whether PitchPropeller replaces MomentumPropeller"
+next: "User: merge as an option (recommended: no default changes); MACE2's own flights then settle which prop model it uses"
 updated: 2026-12-26
 where: "branch claude/project-thread-s9163z"
 ---
@@ -15,7 +15,7 @@ known and there is no good public data for them.
 
 All figures here come from `docs/review_scripts/prop_light_load.py`, which uses UIUC's propeller
 wind-tunnel tests, APC's tables, the committed sweeps and the published figures of the
-flight-fitted model. **The flight logs were not available, so nothing here has been fitted to them yet.**
+flight-fitted model. None of the figures come from the flight logs; "Result on the logs" below says what those showed.
 
 There is good public data for the props after all: UIUC tested the Aero-Naut CAM folding range, the
 12x6 included, and the APC E range (<https://m-selig.ae.illinois.edu/props/propDB.html>). The motors are still unknown.
@@ -93,18 +93,26 @@ For MACE2 that means the pitch prop, 12 W of electronics and the 1.15-1.5 left o
 times today's power in cruise at 20 m/s, and 1.0-1.35 times in the climb. The options' summary and the MACE2 models are
 **not changed** here.
 
+## Result on the logs (2026-12-26)
+
+`mace0_model.py` was run on the user's MACE0 logs with this branch (the figures are work data and stay
+local). The pitch fits match the powered windows they were fitted to as well as the momentum
+fits do, but predict kenya_1's **slightly worse, not better**, by about 1%. That is
+small against the airspeed scale's uncertainty there, so the logs do not separate the two models.
+As agreed beforehand, the defaults therefore stay as they are. The case for
+`PitchPropeller` rests on the wind-tunnel data, not on these flights.
+
+Even with the prop's own losses taken out, the fit still wants a fixed loss when the motors run,
+beyond the electronics. So part of the remainder is a constant, not a factor, which is why the gap is largest at low speed
+and why efficiency plus idle power is the form to carry over.
+
 ## Next
 
-1. User: run `examples/solar_plane/mace0/mace0_model.py` with the logs. It now also fits
-   "flight-pitch" and "hybrid-pitch" and tests them on kenya_1, which takes no part in the fit. The
-   pitch models should do at least as well there, and best at 11-13 m/s, where the
-   momentum fit read 1.2-1.3x low. Kenya's density is only 16% lower than the UK's, so it is a weak
-   test of the height scaling.
-2. If they do: use `PitchPropeller` for MACE0 and MACE2, regenerate the sweeps and summary, and
-   offer the one-factor fit in `acdesign-fit`.
-3. MACE2's own flights then replace MACE0's factor. What separates drag from propulsion best, with no hardware data:
+1. MACE0 keeps the momentum hybrid. `PitchPropeller` and `propulsion_kind="pitch"` are there to use, and suit
+   comparing prop sizes, where a fixed fraction of the ideal misleads.
+2. MACE2's own flights replace anything carried over from MACE0. What separates drag from propulsion best, with no hardware data:
    folded-prop glides, level legs and steady climbs at the **same indicated airspeeds**. The
    extra power of a climb over level flight at one airspeed gives the efficiency from
    height and battery power alone, with neither the drag nor the airspeed scale in it.
-4. Cheap on the ground, on MACE0 now: battery power with the props off at a few throttle settings (the motors' and ESCs'
+3. Cheap on the ground, on MACE0 now: battery power with the props off at a few throttle settings (the motors' and ESCs'
    no-load loss), and the current sensors against a meter, as every measured power depends on them.
