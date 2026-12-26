@@ -39,6 +39,23 @@ field or in planning. The numbers are for the placeholder MACE2.
 - **Unflown model**: the check and card also fly the mission at twice the power.
 - LIM_ROLL_CD (firmware before 4.5) was not read, so the bank limit was taken as 45 degrees.
 
+## Found and fixed in the simulated test day's changes
+
+- **Battery change out of contact**: switched on again and heard only once its clock
+  was past the last flight's, the aircraft was taken as still on that flight, with
+  its battery count and sun. A `.tlog` like that was not split. Both now also
+  compare the aircraft's clock with the laptop's.
+- **Sparse telemetry**: a flight heard only every few seconds, or just after a dropout
+  through takeoff, stopped the live page updating. It goes on, and an alarm says when most
+  of the last five minutes is missing.
+- **No GPS fix yet**: without a mission file, home and the sun could be set at 0, 0 for
+  the whole flight.
+- **Monitors the wrong way round**: a draggy aircraft under cloud raised that alarm with
+  the monitors right. The solar monitor now also has to follow the modelled load.
+- **`acdesign-fit`**: a few seconds on the bench in a `.tlog` lost its other flights;
+  low solar was blamed on the cells when the monitor was missing or dead;
+  `--freewheeling` takes a split file's name.
+
 ## Checked by hand and right
 
 Lift, drag, thrust and momentum power in level flight, a climbing turn and at

@@ -81,34 +81,54 @@ RESUME_WITHIN = 2 * 3600.0  # s since its last message for a .tlog to be of the 
 CLOCK_SLACK = 10.0  # s the vehicle's clock may move against this computer's within one power-up
 
 
-def _resumed_record(tlog: Path):
-    """The record in a .tlog, to go on with. If the first telemetry to arrive is
-    from another power-up of the vehicle it is dropped: its clock then runs from
-    another moment than the recorded one's."""
+class _PowerUps:
+    """Tells when the vehicle was switched off and on between two messages. Its
+    clock then starts again, which shows as a time going back or, when it was out
+    of contact for longer than it had been on before, as a clock that runs from
+    a later moment. (A step of this computer's clock moves that moment too, but
+    without a gap in the vehicle's times.)"""
+
+    def __init__(self):
+        self.boot = self.moment = None
+
+    def new(self, boot: float, arrival: float) -> bool:
+        """Whether the message sent at `boot` (s, the vehicle's clock) is the first of another power-up."""
+        last, self.boot = self.boot, boot
+        before, self.moment = self.moment, arrival - boot
+        if last is None:
+            return False
+        return boot < last - 5.0 or (boot > last + 2.0 and self.moment - before > CLOCK_SLACK)
+
+
+def _live_record():
+    """A MavlinkRecord that starts again whenever the vehicle does (the
+    library's own sees only a clock that goes back)."""
     _, MavlinkRecord, _ = _mavlink()
 
-    class Resumed(MavlinkRecord):
-        checked = True  # while the file is read
-
+    class LiveRecord(MavlinkRecord):
         def add(self, msg, arrival=None) -> bool:
             boot = getattr(msg, "time_boot_ms", None)
-            if not self.checked and boot is not None and arrival is not None and len(self) and self._vehicle(msg):
-                self.checked = True
-                a = self.tables["ATTITUDE"].array()[-1]
-                if abs((arrival - boot / 1e3) - (a[0] - a[1])) > CLOCK_SLACK:
-                    logger.info(f"{tlog.name} is from before the vehicle was last switched on: starting a new record")
+            if boot is not None and arrival is not None and msg.get_type() in self.tables and self._vehicle(msg):
+                if self.power_ups.new(boot / 1e3, arrival) and len(self):
+                    logger.warning("the vehicle was switched off and on: the telemetry record starts again")
                     self.reset()
-                else:
-                    logger.info(f"going on from the {a[1] / 60:.0f} min already in {tlog.name}")
             return super().add(msg, arrival)
 
-    rec = Resumed(TELEMETRY_COLUMNS)
+    rec = LiveRecord(TELEMETRY_COLUMNS)
+    rec.power_ups = _PowerUps()
+    return rec
+
+
+def _resumed_record(tlog: Path):
+    """The record in a .tlog, to go on with. If the telemetry that arrives is
+    from another power-up of the vehicle, the record starts again."""
+    rec = _live_record()
     for m in _tlog_messages(tlog):
         rec.add(m, float(m._timestamp))
     if time.time() - rec.last_arrival > RESUME_WITHIN:
         logger.info(f"{tlog.name} is from an earlier flight: starting a new record, and adding to the file")
-        return MavlinkRecord(TELEMETRY_COLUMNS)
-    rec.checked = False
+        return _live_record()
+    logger.info(f"{tlog.name} already has telemetry: going on from it, unless the vehicle was switched off since")
     return rec
 
 
@@ -117,10 +137,10 @@ def tlog_records(path: str | Path) -> list:
     switched on: a ground station left running through a battery change records
     several flights in one file, each on a clock from zero."""
     _, MavlinkRecord, _ = _mavlink()
-    recs = [MavlinkRecord(TELEMETRY_COLUMNS)]
+    recs, power_ups = [MavlinkRecord(TELEMETRY_COLUMNS)], _PowerUps()
     for m in _tlog_messages(path):
         rec, boot = recs[-1], getattr(m, "time_boot_ms", None)
-        if boot is not None and m.get_srcSystem() == rec.sysid and m.get_type() in rec.tables and boot / 1e3 < rec.last_boot - 5.0:
+        if boot is not None and m.get_srcSystem() == rec.sysid and m.get_type() in rec.tables and power_ups.new(boot / 1e3, float(m._timestamp)):
             rec = MavlinkRecord(TELEMETRY_COLUMNS, sysid=rec.sysid, mission_items=dict(rec.mission_items),
                                 mission_count=rec.mission_count, home=rec.home, ekf_origin=rec.ekf_origin)  # fmt: skip
             recs.append(rec)
@@ -135,8 +155,8 @@ def listen(device: str = "udpin:0.0.0.0:14550", tlog: str | Path | None = None):
     from it, with the battery counted from the start of the flight."""
     _, _, MavlinkListener = _mavlink()
     src = MavlinkListener(device, extra=TELEMETRY_COLUMNS, tlog=tlog)
-    if tlog is not None and Path(tlog).exists() and Path(tlog).stat().st_size:
-        src.record = _resumed_record(Path(tlog))
+    resume = tlog is not None and Path(tlog).exists() and Path(tlog).stat().st_size
+    src.record = _resumed_record(Path(tlog)) if resume else _live_record()
     src.name = device
     src.done = False
     return src.start()

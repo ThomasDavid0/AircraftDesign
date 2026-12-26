@@ -33,7 +33,8 @@ says which monitors there are.
 
 - **No telemetry**: the header counts the seconds since the last message. The page
   keeps the last state, and the battery count catches up when the link
-  returns, from the monitor's own energy count. The charts leave the gap out.
+  returns, from the monitor's own energy count. The charts leave the gap out. An alarm
+  says when most of the last five minutes is missing (messages over 3 s apart).
 - **The tool or the laptop restarted**: start it again with the same command. With
   the same `--record` file it goes on from the flight so far, with the battery
   counted from takeoff. Without `--record`, it starts from the

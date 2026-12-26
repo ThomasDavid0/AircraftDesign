@@ -164,3 +164,23 @@ def test_low_solar_blames_the_cells_only_when_the_monitor_works(ac):
     assert not any("lower cell_power" in n for n in notes(0.0, replace(ac.setup, solar_batteries=())))
     dead = notes(0.0)
     assert any("not measuring" in n for n in dead) and not any("lower cell_power" in n for n in dead)
+
+
+def test_a_moment_on_the_bench_does_not_cost_the_other_flights(ac, monkeypatch):
+    """A .tlog through several power-ups, one without the battery monitors yet."""
+    make = flight(truth(ac.model))
+
+    def state(source, setup, rate, name):
+        if source == "bench":
+            raise ValueError(f"{name}: no data from battery monitor 0")
+        return make(setup)
+
+    monkeypatch.setattr(fit, "flight_state", state)
+    monkeypatch.setattr(fit, "_read", lambda path: [(s, None, 5.0) for s in ("one", "bench", "two")])
+    logs = fit.analyse_log("day.tlog", ac, ac.mass)
+    assert [x.name for x in logs] == ["day.tlog part 1", "day.tlog part 3"]
+    r = fit.fit_results(ac, logs, freewheeling=["day.tlog"])  # the file's name is all its flights
+    assert set(r.models) == {"hybrid"}
+    monkeypatch.setattr(fit, "_read", lambda path: [("bench", None, 5.0)])
+    with pytest.raises(ValueError, match="battery monitor 0"):
+        fit.analyse_log("day.tlog", ac, ac.mass)

@@ -205,8 +205,12 @@ def analyse_log(path: Path | str, ac: Aircraft, mass: float, scale: float | None
             if len(parts) == 1:
                 raise
             logger.info(f"{name} of {len(parts)}: the aircraft was switched on but did not fly")
+        except ValueError as e:  # a few seconds on the bench: not worth the flights either side
+            if len(parts) == 1:
+                raise
+            logger.warning(f"{name} of {len(parts)} left out: {e}")
     if not out:
-        raise NeverFlew(f"{path.name}: the aircraft never flew in any of the {len(parts)} times it was switched on")
+        raise NeverFlew(f"{path.name}: no flight that can be used in any of the {len(parts)} times it was switched on")
     return out
 
 
@@ -222,7 +226,10 @@ def fit_results(ac: Aircraft, logs: list[LogResult], check: list[LogResult] = ()
     mass = mass if mass is not None else ac.mass if ac.mass is not None else pred.mass
     if ac.props is None:
         raise ValueError('the aircraft file has no "props": {"n": 1, "diameter": metres}, needed to fit the propulsion')
-    unknown = set(freewheeling) - {x.name for x in [*logs, *check]}
+    # a file's name stands for all the flights in it
+    names = [x.name for x in [*logs, *check]]
+    freewheeling = {n for f in freewheeling for n in [x for x in names if x == f or x.startswith(f"{f} part ")] or [f]}
+    unknown = freewheeling - set(names)
     if unknown:
         raise ValueError(f"freewheeling names logs that were not given: {', '.join(sorted(unknown))}")
     name = name or pred.name.removesuffix(" predicted")

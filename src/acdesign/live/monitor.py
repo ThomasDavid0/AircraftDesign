@@ -58,7 +58,7 @@ from loguru import logger
 
 from acdesign.flightlog import LogSetup, flight_state
 from acdesign.flightlog.calibration import AirspeedCalibration, AirspeedLimits, check_log
-from acdesign.flightlog.state import estimate_airspeed_scale, known_samples, missing_monitors, monitor_name
+from acdesign.flightlog.state import MAX_GAP, estimate_airspeed_scale, known_samples, located_samples, missing_monitors, monitor_name
 from acdesign.mission.battery import LI_ION, LIPO, Battery
 from acdesign.mission.environment import MissionEnvironment, Site, WindProfile
 from acdesign.mission.forecast import blend_cloud, blend_wind
@@ -131,12 +131,18 @@ class Aircraft:
                         list(c.get("unconfirmed", [])))  # fmt: skip
 
 
+def _placed(p: g.GPS) -> bool:
+    """Whether a position is one: an autopilot without a GPS fix gives zeros."""
+    return bool(abs(p.lat[0]) > 0.01 or abs(p.long[0]) > 0.01)
+
+
 def _home(mission: Mission | None, record, flight) -> g.GPS:
-    if mission is not None:
+    """The mission's home, the vehicle's, or the lowest position so far; 0, 0, 0 while there is none."""
+    if mission is not None and _placed(mission.home):
         return mission.home
     if record is not None and record.home is not None:
         return g.GPS(*record.home)
-    d = flight.data.dropna(subset=["pos_latitude"])
+    d = flight.data[located_samples(flight.data)].dropna(subset=["pos_latitude"])
     i = d.pos_altitude.idxmin() if len(d) else None
     return g.GPS(d.pos_latitude[i], d.pos_longitude[i], d.pos_altitude[i]) if i is not None else g.GPS(0, 0, 0)
 
@@ -211,6 +217,17 @@ def soc_disagreement(est: dict, battery: Battery) -> str:
         return ""
     return (f"battery voltage says {volts:.0%}, the charge count {count:.0%}: the pack may hold less than its {battery.capacity:g} Ah "
             "(cold, worn, or not full at the start), so the prediction is too hopeful")  # fmt: skip
+
+
+def sparse_telemetry(state: pd.DataFrame, flying: np.ndarray, window: float = 300.0, min_time: float = 60.0) -> str:
+    """The alarm when most of the last `window` seconds of flight is gaps between
+    samples, which everything that compares with the model leaves out."""
+    recent = flying & (state.t > state.t.iloc[-1] - window).to_numpy()
+    lost = ~known_samples(state)[recent]
+    if lost.sum() * float(np.median(np.diff(state.t))) < min_time or lost.mean() <= 0.5:
+        return ""
+    return (f"{lost.mean():.0%} of the last {window / 60:.0f} min is missing from the telemetry (over {MAX_GAP:g} s between messages), so the "
+            "aircraft is hardly being checked against the model: check the link and the ground station's telemetry rates")  # fmt: skip
 
 
 def wind_measured(state: pd.DataFrame) -> np.ndarray:
@@ -307,13 +324,15 @@ def residual(rep: pd.DataFrame, limits: ResidualLimits = ResidualLimits()) -> di
     dt = float(np.median(np.diff(rep.t)))
     t_end = float(rep.t.iloc[-1])
     # where the model gives no power (outside its range) there is nothing to compare: leave the measurement out too
-    known = np.isfinite(rep[["load_low", "load_likely", "load_high"]]).all(axis=1)
+    known = np.isfinite(rep[["load_low", "load_likely", "load_high"]]).all(axis=1) | rep.power_prop.isna()
     recent_ = known[rep.t > t_end - limits.alarm_window]
     if recent_.mean() < 0.5:
         return dict(ready=False, alarm=True, series=pd.DataFrame(), status="the model gives no power for the conditions "
                     f"flown (outside its range) in {1 - recent_.mean():.0%} of the last {limits.alarm_window / 60:.0f} min: the aircraft "
                     "is not being checked against it")  # fmt: skip
-    rep = rep[known]
+    rep = rep[known].dropna(subset=["power_prop"])
+    if len(rep) < 10:
+        return dict(ready=False, alarm=False, status="waiting for the battery monitor", series=pd.DataFrame())
     out = dict(ready=True)
 
     def ratios(d):
@@ -384,6 +403,7 @@ class LiveMonitor:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._cal_t = -np.inf
+        self._t_first: float | None = None  # the record's first time
         self._t_last = -np.inf  # the last state's time, to see the autopilot reboot
         self._predict_lock = threading.Lock()
         self._latest_lock = threading.Lock()  # update and predict each replace `latest` from its last value
@@ -410,7 +430,7 @@ class LiveMonitor:
         """Forget what belongs to the record so far: after a reboot of the
         autopilot its times start again from zero (MavlinkRecord starts again
         too), and the battery may have been changed."""
-        logger.warning("the vehicle's clock went back (a reboot): the battery, sun, forecast and calibration start again")
+        logger.warning("the vehicle's clock started again (a reboot): the battery, sun, forecast and calibration start again")
         self.env, self.fc, self.soc0, self._cal_t = None, None, None, -np.inf
         self._restarted = time.monotonic()
         self._put(estimate=None, prediction=None, calibration=None, residual=None, replay=None, state=None, bins=None,
@@ -422,6 +442,8 @@ class LiveMonitor:
         if self.env is not None:
             return self.env
         rec = self.record
+        if not _placed(home):  # no GPS fix yet: the sun and the forecast would be somewhere else's
+            return None
         utc = rec.utc_offset() if rec is not None else None
         if utc is None and "time_actual" in self.flight_.data:
             ta = self.flight_.data.time_actual.dropna()
@@ -437,6 +459,7 @@ class LiveMonitor:
         if self.forecast is not None:
             try:
                 self.fc = self._forecast(site, start)
+                self._error("forecast", None)
             except Exception as e:  # the prediction goes on without it
                 self._error("forecast", e)
         return self.env
@@ -496,16 +519,19 @@ class LiveMonitor:
             self._put(status="waiting for telemetry")
             return self.latest
         t_now = float(state.t.iloc[-1])
-        if t_now < self._t_last - 5.0:
+        # the record starts again when the vehicle does, on a clock that can already be past the old one's
+        t_first = float(state.t.iloc[0])
+        if t_now < self._t_last - 5.0 or (self._t_first is not None and abs(t_first - self._t_first) > 5.0):
             self._restart()
-        self._t_last = t_now
+        self._t_last, self._t_first = t_now, t_first
         home = _home(self.mission(), self.record, fl)
         net_i = ((state.power_prop - state.power_solar) / state.voltage).to_numpy()
         if self.soc0 is None:
             self.soc0 = initial_soc(state, self.ac.battery, net_i)
         env = self._environment(state, home)
         mask = airborne(state)
-        rep = replay(self.ac.model, state, env, self.ac.mass, t0=self._t_env0, mask=mask) if mask.sum() > 10 else None
+        measured = (mask & known_samples(state)).sum() > 10
+        rep = replay(self.ac.model, state, env, self.ac.mass, t0=self._t_env0, mask=mask) if measured else None
         dt = 1 / self.rate
         solar_wh = float(np.nansum(state.power_solar) * dt / 3600)
         soc = soc_counted(state, self.ac.battery, self.soc0)
@@ -528,6 +554,7 @@ class LiveMonitor:
         lost = ([f"no telemetry for {age:.0f} s: everything below is from before then"]
                 if np.isfinite(age) and age > LINK_GAP else [])  # fmt: skip
         alarms = lost + ([res["status"]] if res.get("alarm") else []) + list(cal.get("warnings", []))
+        alarms += [a for a in [sparse_telemetry(state, mask)] if a]
         alarms += [a for a in [soc_disagreement(est, self.ac.battery)] if a]
         if time.monotonic() - self._restarted < RESTART_SHOWN:
             alarms.append("the autopilot restarted: the charts, energy and battery count start again from there")

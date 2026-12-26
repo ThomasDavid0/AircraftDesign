@@ -23,7 +23,7 @@ from flightdata.flight.mavlink import tlog_bytes  # noqa: E402
 from acdesign.flightlog import LogSetup, flight_state  # noqa: E402
 from acdesign.live import Aircraft, LiveMonitor, Replay, bin_telemetry, find_leg, residual  # noqa: E402
 from acdesign.live.monitor import initial_soc, soc_counted, soc_disagreement  # noqa: E402
-from acdesign.live.sources import _resumed_record, tlog_records  # noqa: E402
+from acdesign.live.sources import _live_record, _resumed_record, tlog_records  # noqa: E402
 from acdesign.live.predict import best_airspeeds, loiter_done  # noqa: E402
 from acdesign.mission.battery import Battery  # noqa: E402
 from acdesign.mission.environment import WindProfile  # noqa: E402
@@ -499,7 +499,8 @@ def test_an_error_goes_when_it_is_over(replayed, aircraft):
 
 def test_monitors_the_wrong_way_round_are_told_apart():
     n = 600
-    rep = pd.DataFrame(dict(t=np.arange(n) / 5, motor_off=False, power_prop=150.0, power_solar=90.0, load_likely=100.0,
+    load = np.where(np.arange(n) < 60, 1.5, 0.9444)  # a climb, then level: mean 1
+    rep = pd.DataFrame(dict(t=np.arange(n) / 5, motor_off=False, power_prop=150.0 * load, power_solar=90.0, load_likely=100.0 * load,
                             solar_likely=95.0))  # fmt: skip
     assert monitor_faults(rep) == []  # half as much power again as the model is the aircraft's, not the monitors'
     swapped = rep.rename(columns=dict(power_prop="power_solar", power_solar="power_prop"))
@@ -507,6 +508,9 @@ def test_monitors_the_wrong_way_round_are_told_apart():
     swapped["solar_likely"] = 30.0
     swapped["power_prop"] = 30.0
     assert "wrong way round" in monitor_faults(swapped)[0]
+    # a draggy aircraft under a cloudy sky: the levels fit the other way round, the climb does not
+    cloudy = rep.assign(power_prop=100.0 * load, load_likely=60.0 * load, power_solar=60.0, solar_likely=120.0)
+    assert monitor_faults(cloudy) == []
     assert "counts backwards" in monitor_faults(rep.assign(power_solar=-90.0))[0]
     assert "not measuring" in monitor_faults(rep.assign(power_solar=0.0))[0]
     assert monitor_faults(rep.assign(power_solar=0.0), solar_measured=False) == []
@@ -575,3 +579,67 @@ def test_the_height_starts_with_the_gps_fix(replayed):
     d.iloc[20:24, d.columns.get_loc("pos_altitude")] = 0.2  # the height comes after the position
     s = flight_state(SimpleNamespace(data=d), LogSetup(), rate=5, name="no fix")
     assert s.alt.min() > 3000 and s.alt.isna().iloc[0]
+
+
+def test_a_battery_change_out_of_contact_starts_again(tmp_path, replayed, aircraft):
+    """Switched on again and heard only once its clock is past where the last flight's stopped."""
+    src = Replay.from_tlog(TLOG, speed=None)
+    path = tmp_path / "day.tlog"
+    _tlog_part(path, 0, 60, 0)
+    _tlog_part(path, 90, 180, 300)
+    a, b = tlog_records(path)
+    assert b.last_boot > a.last_boot and b.utc_offset() is not None
+    assert b.flight().data.time_flight.iloc[0] > a.last_boot  # nothing of the first flight in it
+
+    rec = _live_record()
+    mon = LiveMonitor(SimpleNamespace(record=rec, flight=rec.flight, name="day", last_message_age=0.0), aircraft)
+    for m in src.messages:
+        if m.arrival - src.t0 < 60:
+            rec.add(m.msg, m.arrival)
+    mon.update()
+    mon.soc0, env = 0.123, mon.env
+    for m in src.messages:
+        if m.arrival - src.t0 > 90:
+            rec.add(m.msg, m.arrival + 300)
+    lt = mon.update()
+    assert mon.soc0 != 0.123 and mon.env is not env  # the battery and the sun are this flight's
+    assert any("autopilot restarted" in x for x in lt["alarms"])
+
+
+def test_a_clock_correction_on_the_laptop_is_not_a_new_flight():
+    src = Replay.from_tlog(TLOG, speed=None)
+    rec = _live_record()
+    for m in src.messages:
+        rec.add(m.msg, m.arrival + (3600.0 if m.arrival - src.t0 > 90 else 0.0))
+    d = rec.flight().data.time_flight
+    assert d.iloc[-1] - d.iloc[0] == approx(src.duration, abs=5)
+
+
+def _with_gaps(flight, every: float, start: float = 0.0):
+    """The flight with one sample in `every` seconds after `start`."""
+    d = flight.data
+    t = d.time_flight.to_numpy()
+    first = np.r_[True, np.diff(np.floor(t / every)) > 0]
+    return SimpleNamespace(data=d[(t < t[0] + start) | first])
+
+
+def test_telemetry_too_sparse_to_check_the_aircraft_is_an_alarm(replayed, aircraft):
+    lt = LiveMonitor(_source(_with_gaps(replayed.flight(), 5.0), replayed), aircraft).update()
+    assert lt["status"] == "ok" and lt["estimate"]["airborne"]
+    assert any("missing from the telemetry" in a for a in lt["alarms"])
+    assert not any("missing from the telemetry" in a for a in LiveMonitor(replayed, aircraft).update()["alarms"])
+
+
+def test_home_and_the_sun_wait_for_the_gps_fix(replayed, aircraft):
+    """Without a mission file the first position before the fix is off Africa."""
+    d = replayed.flight().data.copy()
+    pos = d.columns.get_indexer(["pos_latitude", "pos_longitude", "pos_altitude"])
+    d.iloc[:40, pos] = 0.0
+    true = replayed.flight().data.pos_latitude.median()
+    seen = SimpleNamespace(data=d.iloc[:40])
+    mon = LiveMonitor(SimpleNamespace(flight=lambda: seen, name="no fix", last_message_age=0.0), replace(aircraft, mission=None))
+    mon.update()
+    assert mon.env is None
+    seen.data = d
+    lt = mon.update()
+    assert mon.env.site.lat == approx(true, abs=0.1) and lt["home"].lat[0] == approx(true, abs=0.1)
