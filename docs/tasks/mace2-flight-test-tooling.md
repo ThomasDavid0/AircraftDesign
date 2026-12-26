@@ -68,6 +68,9 @@ MACE0's. Added ([flight_test.md](../flight_test.md) is the procedure):
 - On that day's powered flight, with 165 s of dropouts and the live tool killed and restarted
   in the air, the page ended at 84% charge, as the simulated pack did. The laptop's
   recording and the `.bin` gave the same drag, airspeed scale (1.064, 1.065) and load ratio (1.31, 1.30).
+- The same day again with the review's fixes (pull request 14), and the battery changed
+  while out of contact (`--swap-battery`): the page counted the new battery from full, also with
+  the live tool restarted in between, and ended at the simulated pack's 94%.
 
 The simulated day also went wrong on purpose, and these were found and fixed:
 

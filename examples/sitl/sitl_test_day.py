@@ -20,6 +20,9 @@ not, and a second battery monitor gives a steady solar current.
 What goes wrong in the field, all optional:
     --drop 300:30          no telemetry for 30 s from 300 s (of the flight's time)
     --reboot 600           the autopilot restarts then (SITL puts the aircraft back on the ground)
+    --swap-battery 180:300 out of contact from 180 s; the battery is changed, and the link is back 300 s after the
+                           aircraft is switched on again (so it can be past the first clock). Then it flies again
+    --charge 0.6           what is in the (first) battery at the start
     --no-solar-monitor     the second monitor is not set up
     --swap-monitors        load and solar monitors the wrong way round
 
@@ -113,7 +116,7 @@ def parameters(ac: Aircraft, speeds, a) -> dict:
         # a big light wing: slower in pitch and height than the small plane plane.parm is tuned for
         SCALING_SPEED=8, PTCH2SRV_TCONST=0.7, PTCH2SRV_RMAX_UP=20, PTCH2SRV_RMAX_DN=20, TECS_TIME_CONST=10, TECS_VERT_ACC=2,
         TERRAIN_ENABLE=0, SIM_TERRAIN=0, SIM_WIND_SPD=WIND[0], SIM_WIND_DIR=WIND[1],
-        SIM_BATT_VOLTAGE=float(ac.battery.voltage(1.0, 0.0)), SIM_BATT_CAP_AH=0, LOG_DISARMED=0, LOG_BITMASK=65535,
+        SIM_BATT_VOLTAGE=float(ac.battery.voltage(a.charge, 0.0)), SIM_BATT_CAP_AH=0, LOG_DISARMED=0, LOG_BITMASK=65535,
         # the sensor's pressure is right and the ratio is wrong, as on an uncalibrated aircraft
         SIM_ARSPD_RATIO=1.99, ARSPD_RATIO=1.99 / SCALE**2, FS_LONG_ACTN=0, THR_FAILSAFE=0, BATT_FS_LOW_ACT=0,
     )  # fmt: skip
@@ -145,6 +148,7 @@ class Relay:
         self.sock.settimeout(0.5)
         host, p = out.rsplit(":", 1)
         self.out, self.drops, self.clock, self.stop = (host, int(p)), drops, 0.0, threading.Event()
+        self.silent = False
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
@@ -153,7 +157,7 @@ class Relay:
                 data, _ = self.sock.recvfrom(4096)
             except TimeoutError:
                 continue
-            if not any(t <= self.clock < t + n for t, n in self.drops):
+            if not self.silent and not any(t <= self.clock < t + n for t, n in self.drops):
                 self.sock.sendto(data, self.out)
 
 
@@ -193,7 +197,7 @@ def fly(a) -> Path:
         return p, m
 
     sitl, m = boot(True)
-    used, soc, t_volt, t_last = 0.0, 1.0, 0.0, None
+    start, used, soc, t_volt, t_last = a.charge, 0.0, a.charge, 0.0, None
     t0, seq, cut, done, rebooted = None, 0, None, None, False
     last = max(it.seq for it in m_.items)
     uploaded, t_print = False, 0.0
@@ -216,13 +220,16 @@ def fly(a) -> Path:
                 net = msg.current_battery / 100 - (0 if a.no_solar_monitor else SOLAR_CURRENT)
                 used += max(relay.clock - t_volt, 0) * net / 3600
                 t_volt = relay.clock
-                new = float(np.clip(1 - used / ac.battery.capacity, 0.05, 1))
+                new = float(np.clip(start - used / ac.battery.capacity, 0.05, 1))
                 if abs(new - soc) > 0.002:
                     soc = new
                     set_param(m, "SIM_BATT_VOLTAGE", float(ac.battery.voltage(soc, 0.0)))
             if kind != "GLOBAL_POSITION_INT":
                 continue
             t = t_last = relay.clock = msg.time_boot_ms / 1000
+            if relay.silent and t > a.swap_battery[1]:
+                relay.silent = False
+                print(f"in contact again at {t:.0f} s", flush=True)
             if not uploaded and t > 10:
                 upload(m, to_items(m_))
                 uploaded = True
@@ -243,15 +250,23 @@ def fly(a) -> Path:
                     set_param(m, "THR_MAX", 0 if want else THR_MAX)
                     set_param(m, "TECS_SPDWEIGHT", 2.0 if want else 1.0)  # the airspeed on the elevator in a glide
                     cut = want
-            if a.reboot and t > a.reboot and not rebooted:
-                print("rebooting", flush=True)
+            at = a.reboot or (a.swap_battery or (None,))[0]
+            if at and t > at and not rebooted:
+                relay.silent = bool(a.swap_battery)
+                print(f"{'battery changed' if a.swap_battery else 'rebooting'} at {soc:.0%}", flush=True)
                 sitl.kill()
                 sitl.wait()
                 m.close()
+                a.start += int(t)  # the time of day goes on
                 sitl, m = boot(False)
                 rebooted = True
-                t0 = relay.clock = 0.0
-                a.minutes = min(a.minutes, 3)
+                relay.clock = t_print = 0.0
+                if a.swap_battery:
+                    t0, t_last, used, start, soc, a.wait = None, None, 0.0, 1.0, 1.0, a.swap_battery[1] + 45
+                    set_param(m, "SIM_BATT_VOLTAGE", float(ac.battery.voltage(1.0, 0.0)))
+                else:
+                    t0 = 0.0
+                    a.minutes = min(a.minutes, 3)
                 continue
             if seq == last and done is None:
                 done = t
@@ -288,6 +303,8 @@ def main():
     ap.add_argument("--start", type=int, default=1799146800, help="UNIX time of the flight (2027-01-05 11:00 UTC)")
     ap.add_argument("--drop", type=span, action="append", default=[], metavar="AT:SECONDS")
     ap.add_argument("--reboot", type=float, metavar="AT")
+    ap.add_argument("--swap-battery", type=span, metavar="AT:SECONDS")
+    ap.add_argument("--charge", type=float, default=1.0)
     ap.add_argument("--no-solar-monitor", action="store_true")
     ap.add_argument("--swap-monitors", action="store_true")
     ap.add_argument("--instance", type=int, default=0, help="of SITL, to fly several at once")
