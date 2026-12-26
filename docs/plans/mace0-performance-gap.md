@@ -101,7 +101,7 @@ times today's power in cruise at 20 m/s, and 1.0-1.35 times in the climb. The op
    momentum fit read 1.2-1.3x low. Kenya's density is only 16% lower than the UK's, so it is a weak
    test of the height scaling.
 2. If they do: use `PitchPropeller` for MACE0 and MACE2, regenerate the sweeps and summary, and
-   offer the one-factor fit in `acdesign-fit` (pull request 13) once that is merged.
+   offer the one-factor fit in `acdesign-fit`.
 3. MACE2's own flights then replace MACE0's factor. What separates drag from propulsion best, with no hardware data:
    folded-prop glides, level legs and steady climbs at the **same indicated airspeeds**. The
    extra power of a climb over level flight at one airspeed gives the efficiency from

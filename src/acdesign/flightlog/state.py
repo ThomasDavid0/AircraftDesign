@@ -35,6 +35,7 @@ from acdesign.atmosphere import (
 )
 
 G = 9.80665
+MAX_GAP = 3.0  # s between samples of a signal above which the time between is a gap, not data
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,18 @@ class LogSetup:
     ekf_core: int = 0
 
 
+def missing_monitors(flight, instances) -> tuple[int, ...]:
+    """The battery monitor instances a `Flight` has no voltage and current from."""
+    d = flight.data
+    there = lambda c: c in d and d[c].notna().any()  # noqa: E731
+    return tuple(i for i in instances if not (there(_col("battery_voltage", i)) and there(_col("battery_current", i))))
+
+
+def monitor_name(i: int) -> str:
+    """A battery monitor instance as the aircraft file and the autopilot know it."""
+    return f"{i} (BATT{i + 1 if i else ''}_MONITOR)"
+
+
 def _col(name: str, i: int = 0) -> str:
     """A flightdata column of instance i (instance 0 has no suffix)."""
     return name if i == 0 else f"{name}_{i}"
@@ -70,6 +83,37 @@ def _interp(src_t: np.ndarray, y: np.ndarray, t: np.ndarray, average: float = 0.
         n = max(int(round(average / np.median(np.diff(ts)))), 1)
         ys = pd.Series(ys).rolling(n, center=True, min_periods=1).mean().to_numpy()
     return np.interp(t, ts, ys, left=np.nan, right=np.nan)
+
+
+def _in_gap(src_t: np.ndarray, y: np.ndarray, t: np.ndarray, max_gap: float = MAX_GAP) -> np.ndarray:
+    """Which of the times t have no sample of y near them: between two samples
+    more than max_gap (s) apart, where _interp draws a straight line."""
+    ts = src_t[np.isfinite(y)]
+    if len(ts) < 2:
+        return np.zeros(len(t), bool)
+    i = np.searchsorted(ts, t, side="right")  # ts[i - 1] <= t < ts[i]
+    inside = (i > 0) & (i < len(ts))
+    i = np.clip(i, 1, len(ts) - 1)
+    return inside & (ts[i] - ts[i - 1] > max_gap) & (t > ts[i - 1])
+
+
+def known_samples(state: pd.DataFrame) -> np.ndarray:
+    """The samples of a flight_state that were measured, not drawn across a gap
+    (all of them in a state without a `gap` column)."""
+    return ~state["gap"].to_numpy(bool) if "gap" in state else np.ones(len(state), bool)
+
+
+def _located(d: pd.DataFrame, near: float = 0.01, max_error: float = 50.0) -> np.ndarray:
+    """The samples of a Flight's data from when its position is one. Before the
+    GPS has a fix, telemetry carries zeros and what the EKF drifts from them (at
+    sea level off Africa), and the height follows the fix by a second or so."""
+    if "pos_latitude" not in d or "pos_altitude" not in d:
+        return np.ones(len(d), bool)
+    ok = ((d.pos_latitude.abs() > near) | (d.pos_longitude.abs() > near)).to_numpy()
+    if "gps_altitude" in d:
+        high = ok & ((d.pos_altitude - d.gps_altitude).abs() < max_error).to_numpy()
+        ok = high if high.any() else ok
+    return np.arange(len(d)) >= (np.argmax(ok) if ok.any() else len(d))
 
 
 def _step(src_t: np.ndarray, v: np.ndarray, t: np.ndarray) -> np.ndarray:
@@ -102,15 +146,30 @@ def flight_state(source, setup: LogSetup = LogSetup(), rate: float = 10.0, fligh
     density is the ISA's at the GPS altitude, without the battery monitors'
     energy count the energy used is integrated from voltage and current, and
     the throttle, IMU accelerations, wind, angle of attack and mission item are
-    left out when they are not there. `start` (s) leaves out the time before it
+    left out when they are not there.
+
+    Where the telemetry stopped for more than MAX_GAP the signals are a straight
+    line between the samples on either side, which is right for a position or an
+    energy count but would pass for perfectly steady flight: `gap` is True there,
+    and whatever compares the flight with the model leaves those samples out
+    (`known_samples`). `start` (s) leaves out the time before it
     (the grid stays on the same multiples of 1 / rate).
     """
     fl, name = _source(source, flight, name)
     d = fl.data
+    for kind, insts in (("propulsion_batteries", setup.propulsion_batteries), ("solar_batteries", setup.solar_batteries)):
+        if missing := missing_monitors(fl, insts):
+            there = [i for i in range(9) if i not in missing_monitors(fl, [i])]
+            raise ValueError(
+                f"{name}: no data from battery monitor {', '.join(map(monitor_name, missing))}, which the aircraft file's {kind} "
+                f"names. The monitors with data are {', '.join(map(monitor_name, there)) or 'none'}. Correct the file, or leave the monitor out of it "
+                "to go on without")  # fmt: skip
     src = d.time_flight.to_numpy(float)
     t0 = src.min() if start is None else max(src.min(), np.ceil(start * rate) / rate)
     t = np.arange(t0, src.max(), 1 / rate)
     s = pd.DataFrame({"t": t})
+
+    located = _located(d)
 
     def col(name_: str, i: int = 0, required: bool = True) -> np.ndarray | None:
         c = _col(name_, i)
@@ -118,7 +177,10 @@ def flight_state(source, setup: LogSetup = LogSetup(), rate: float = 10.0, fligh
             if required:
                 raise ValueError(f"{name}: the flight has no {c} (are its messages in the log?)")
             return None
-        return d[c].to_numpy(float)
+        y = d[c].to_numpy(float)
+        if name_.startswith("pos_") and not located.all():
+            y = np.where(located, y, np.nan)
+        return y
 
     def put(out: str, name_: str, i: int = 0, scale: float = 1.0, average: float = 0.0, required: bool = True):
         y = col(name_, i, required)
@@ -167,10 +229,7 @@ def flight_state(source, setup: LogSetup = LogSetup(), rate: float = 10.0, fligh
     for out, insts in (("prop", setup.propulsion_batteries), ("solar", setup.solar_batteries)):
         power = np.zeros_like(t)
         for i in insts:
-            v, c = col("battery_voltage", i, False), col("battery_current", i, False)
-            if v is None or c is None:
-                raise ValueError(f"{name}: no battery monitor instance {i}")
-            power += _interp(src, v * c, t)
+            power += _interp(src, col("battery_voltage", i) * col("battery_current", i), t)
         s[f"power_{out}"] = power
     put("voltage", "battery_voltage", setup.propulsion_batteries[0])
     s["current"] = sum(_interp(src, col("battery_current", i), t) for i in setup.propulsion_batteries)
@@ -188,6 +247,9 @@ def flight_state(source, setup: LogSetup = LogSetup(), rate: float = 10.0, fligh
         if c in d and d[c].notna().any():
             ok = d[c].notna().to_numpy()
             s[out] = _step(src[ok], d[c].to_numpy()[ok], t)
+    main = [col("attitude_roll"), col("pos_altitude"), col("air_speed" if "air_speed" in d else "ctun_airspeed"),
+            *(col("battery_voltage", i) for i in setup.propulsion_batteries)]  # fmt: skip
+    s["gap"] = np.any([_in_gap(src, y, t) for y in main], axis=0)
     return s
 
 
@@ -200,7 +262,7 @@ def estimate_airspeed_scale(state: pd.DataFrame, mask: np.ndarray | None = None,
     Returns the scale, the winds and the rms residual (m/s).
     """
     d = state if mask is None else state[mask]
-    d = d.dropna(subset=["vn", "ve", "tas", "yaw", "vz"])
+    d = d[known_samples(d)].dropna(subset=["vn", "ve", "tas", "yaw", "vz"])
     vh = np.sqrt(np.clip(d.tas**2 - d.vz**2, 0, None)).to_numpy()
     cy, sy = np.cos(d.yaw.to_numpy()), np.sin(d.yaw.to_numpy())
     k = ((d.t - d.t.min()) // chunk).astype(int).to_numpy()

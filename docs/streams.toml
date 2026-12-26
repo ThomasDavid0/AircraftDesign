@@ -23,9 +23,9 @@ items = ["plans/drag-build-up", "tasks/mace0-flight-data-public"]
 name = "MACE2 design options"
 issue = 4
 status = "Next"
-next = "User: choose a configuration (generated summary); a MACE2 mass budget when there is one"
+next = "User: MACE2 as-built dimensions, into local/mace2/mace2_as_built.toml; then the test flights"
 where = "examples/solar_plane/mace2"
-items = ["tasks/mace2-explorer-notebook", "tasks/mace2-explorer-fast", "tasks/mace2-option-choice", "tasks/mace2-parametric-builder", "tasks/mace2-mass-budget", "plans/fast-performance"]
+items = ["tasks/mace2-explorer-notebook", "tasks/mace2-explorer-fast", "tasks/mace2-option-choice", "tasks/mace2-parametric-builder", "tasks/mace2-mass-budget", "tasks/mace2-flight-test-tooling", "plans/fast-performance"]
 
 [[stream]]
 name = "F3A design"

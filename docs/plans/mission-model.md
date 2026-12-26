@@ -485,7 +485,8 @@ Built on branch `mission-model`, with the MAVLink part in FlightData (branch
   three-minute SITL tlog at Mission Planner's usual rates (attitude and
   VFR_HUD 4 Hz, the rest 2 Hz), committed there. FlightData's own suite has
   33 failures and 1 error that are there on its `main` too (state and rotation
-  interpolation, table resampling); the 8 new tests pass.
+  interpolation, table resampling); the 8 new tests pass. (Fixed 2026-12-26 in
+  FlightData PR 4 and geometry PR 2; none affected acdesign's results.)
 - **`flight_state` from any `Flight`** (decision 2): a log's and
   telemetry's go through the same function. Without static pressure the
   density is the ISA's at the GPS altitude, without the monitors' energy count
@@ -656,6 +657,13 @@ when the ground station downloads it while the tool listens), forecasts in
 the prediction (phase 5), a takeoff ground roll and ArduPlane's TECS in the
 simulator, and recalibrating the model itself on the fly (the "measured" end
 scales the power instead).
+
+## Phase 4, so far (2026-12-22)
+
+MACE2's design is fixed and the aircraft nearly built, between two of the design
+options; the user will confirm its dimensions. The tools are ready with placeholder
+dimensions: see [tasks/mace2-flight-test-tooling.md](../tasks/mace2-flight-test-tooling.md)
+and [flight_test.md](../flight_test.md). The model is still to be fitted to flights.
 
 ## Phase 5 results (2026-12-14)
 

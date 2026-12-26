@@ -34,7 +34,7 @@ from loguru import logger
 from acdesign.aircraft.wing_panel import COARSE, AVLPanelling
 from acdesign.atmosphere import Atmosphere
 from acdesign.avl.avl_runner import AVLError, run_avl
-from acdesign.avl.parse_avl_output import parse_strip_force_df, parse_total_forces
+from acdesign.avl.parse_avl_output import parse_strip_force_df, parse_total_forces, with_strip_positions
 from acdesign.environment import avl_workspace as get_avl_workspace
 
 if TYPE_CHECKING:
@@ -113,7 +113,9 @@ class LinearAVLModel:
                 f"ft lin_total_{i}.out",
                 f"fs lin_strip_{i}.out",
             ]
-        run_avl([*commands, " ", "QUIT"], ws)
+        elements = Path(ws, "lin_elements.out")
+        elements.unlink(missing_ok=True)
+        run_avl([*commands, f"fe {elements.name}", " ", "QUIT"], ws)
 
         totals, strips = [], []
         for i in range(len(nodes)):
@@ -124,6 +126,7 @@ class LinearAVLModel:
             strips.append(parse_strip_force_df(strip_file))
         if len({len(s) for s in strips}) != 1:
             raise AVLError("AVL gave a different number of strips at different CLs")
+        strips[0] = with_strip_positions(strips[0], elements)
 
         converged = np.array(
             [

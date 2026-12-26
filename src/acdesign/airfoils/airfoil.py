@@ -160,7 +160,7 @@ class Airfoil:
         if outfolder is not None:
             target = Path(outfolder) / f"{airfoilname}.dat"
             if not target.exists():
-                target.write_text(text)
+                target.write_text(text, encoding="utf-8")
 
         polar_name = next(
             (n for n in local_uiuc_airfoils() if n.lower() == name), None

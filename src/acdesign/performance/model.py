@@ -240,8 +240,9 @@ class TablePropulsion(PropulsionMap):
     def power(self, thrust, airspeed, rho):
         T = np.clip(np.asarray(thrust, float), 0, None)
         pts = np.stack(np.broadcast_arrays(np.asarray(rho, float), np.asarray(airspeed, float), T), axis=-1)
-        p = self._p(pts) + self.idle_power
-        return p, (self._ok(pts) > 0.999) & np.isfinite(p)
+        # the interpolator gives shape (1,) for one point: back to a scalar
+        p = self._p(pts).reshape(pts.shape[:-1]) + self.idle_power
+        return p, (self._ok(pts).reshape(pts.shape[:-1]) > 0.999) & np.isfinite(p)
 
 
 _KINDS = {
@@ -386,12 +387,12 @@ class PerformanceModel:
 
     def save(self, path: Path | str) -> Path:
         path = Path(path)
-        path.write_text(json.dumps(self.to_dict(), separators=(",", ":"), default=_json_default))
+        path.write_text(json.dumps(self.to_dict(), separators=(",", ":"), default=_json_default), encoding="utf-8")
         return path
 
     @staticmethod
     def load(path: Path | str) -> "PerformanceModel":
-        return PerformanceModel.from_dict(json.loads(Path(path).read_text()))
+        return PerformanceModel.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 def _json_default(o):
