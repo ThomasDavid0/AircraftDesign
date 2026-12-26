@@ -82,7 +82,12 @@ class Wing:
 
     def set_control(self, control: ControlSurface):
         """Adds a control to each panel, corrects the C for each panel.
-        Panels with zero tip chord (e.g. elliptical tips) are kept without a control."""
+        Panels with zero tip chord (e.g. elliptical tips) are kept without a control,
+        and tip_prop then applies at the end of the last panel that has one."""
+        with_control = [p for p in self.panels if p.C(1) > 0]
+        if not with_control:
+            raise ValueError(f"{self.name} has no panel that can carry {control.name}")
+        tip_chord = with_control[-1].C(1)
         return replace(
             self,
             panels=[
@@ -91,7 +96,7 @@ class Wing:
                     control=ControlSurface(
                         control.name,
                         control.root_prop * p.C(0) / self.C(0),
-                        control.tip_prop * p.C(1) / self.C(1),
+                        control.tip_prop * p.C(1) / tip_chord,
                         control.sdup,
                     ),
                 )
@@ -217,7 +222,7 @@ class Wing:
     def plot(
         self,
         npoints: int = 100,
-        shift: g.Point = None,
+        shift: g.Point | None = None,
         fig: go.Figure = None,
         mode="lines",
     ) -> go.Figure:
@@ -234,7 +239,7 @@ class Wing:
     def dump_avl(
         self,
         component: int | None = None,
-        translate: g.Point = None,
+        translate: g.Point | None = None,
         atm: Atmosphere | None = None,
         u: float | None = None,
         workspace: Path | str | None = None,

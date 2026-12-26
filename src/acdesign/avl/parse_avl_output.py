@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import NamedTuple, TextIO
+from typing import TextIO
 
 import numpy as np
 import pandas as pd
@@ -51,11 +51,11 @@ def parse_avl_dict(file: str | Path | TextIO, start: str | None, stop="-" * 50) 
     return _parse_avl_dict(file, start, stop)
 
 def parse_total_forces(file: Path) -> dict:
-    """Parse AVL total forces output file into a named tuple."""
+    """Parse AVL total forces output file into a dict."""
     return parse_avl_dict(file, " Vortex Lattice Output -- Total Forces")
 
 
-def parse_stability_derivatives(file: Path) -> NamedTuple:
+def parse_stability_derivatives(file: Path) -> dict:
     return parse_avl_dict(
         file,
         " Stability-axis derivatives...",

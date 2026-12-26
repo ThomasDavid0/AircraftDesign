@@ -42,7 +42,7 @@ class Wings:
             )
         )
 
-    def plot(self, npoints: int = 100, shift: g.Point = None, fig=None, mode="lines"):
+    def plot(self, npoints: int = 100, shift: g.Point | None = None, fig=None, mode="lines"):
         for wing in self.wings:
             fig = wing.plot(npoints, self.offset + (shift or g.P0()), fig, mode)
         return fig

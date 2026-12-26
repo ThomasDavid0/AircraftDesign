@@ -274,3 +274,11 @@ def test_re_coverage_reports_area_outside_the_drag_data(tripped_aircraft):
     assert wing.n_tables == 3
     # 0.15 m chord at 9 m/s is Re 9.2e4, below the clean data's 1e5 everywhere
     assert tail.area_below == 1.0 and tail.area_above == 0.0
+
+
+def test_moments_trimmed_checks_each_axis_with_a_control(aircraft):
+    assert aircraft.moments_trimmed(dict(Cmtot=1e-6, Cntot=0.01))  # no yaw control
+    assert not aircraft.moments_trimmed(dict(Cmtot=0.01, Cntot=0.0))
+    aircraft.yaw_control = "rudder"
+    assert not aircraft.moments_trimmed(dict(Cmtot=0.0, Cntot=0.01))
+    assert aircraft.moments_trimmed(dict(Cmtot=0.0, Cntot=0.0))
