@@ -290,7 +290,7 @@ class Mission:
         for it in [home] + [i for i in self.items if i.seq > 0]:
             vals = [it.seq, int(it.seq == 0), it.frame, it.command, *it.params, it.lat, it.lon, it.alt, 1]
             lines.append("\t".join(f"{v:.8f}" if isinstance(v, float) else str(v) for v in vals))
-        path.write_text("\n".join(lines) + "\n")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return path
 
 
@@ -308,7 +308,7 @@ def mission_from_log(log) -> Mission:
 def read_waypoints(path: Path | str) -> Mission:
     """A Mission Planner .waypoints (QGC WPL 110) file."""
     path = Path(path)
-    lines = [ln.strip() for ln in path.read_text().splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     if not lines or not lines[0].startswith("QGC WPL"):
         raise ValueError(f"{path.name}: not a QGC WPL waypoints file")
     items = []

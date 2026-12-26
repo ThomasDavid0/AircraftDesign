@@ -286,7 +286,7 @@ def render_toml(streams: list[dict]) -> str:
 
 
 def load_toml() -> list[dict]:
-    return tomllib.loads(status_board.STREAMS.read_text()).get("stream", [])
+    return tomllib.loads(status_board.STREAMS.read_text(encoding="utf-8")).get("stream", [])
 
 
 def items_by_path() -> dict[str, dict]:
@@ -325,7 +325,7 @@ def create_stream(project: dict, stream: dict, by_path: dict[str, dict]) -> int:
 def cmd_pull(args) -> int:
     remote = fetch()["streams"]
     merged, warnings = merge_pull(load_toml(), remote, args.items_from_issue)
-    status_board.STREAMS.write_text(render_toml(merged))
+    status_board.STREAMS.write_text(render_toml(merged), encoding="utf-8")
     for warning in warnings:
         print(f"warning: {warning}", file=sys.stderr)
     print(f"{len(merged)} streams pulled")
@@ -367,7 +367,7 @@ def cmd_push(args) -> int:
             if wanted <= {r["issue"] for r in project["streams"]}:
                 break
             time.sleep(2)
-        status_board.STREAMS.write_text(render_toml(merge_pull(streams, project["streams"])[0]))
+        status_board.STREAMS.write_text(render_toml(merge_pull(streams, project["streams"])[0]), encoding="utf-8")
         for write in plan_push(load_toml(), project["streams"], by_path):
             if write["kind"] == "field":
                 set_field(project, write)
@@ -381,7 +381,7 @@ def cmd_new(args) -> int:
     streams.append(
         {"name": args.name, "status": args.status, "next": args.next, "where": "not started", "items": []}
     )
-    status_board.STREAMS.write_text(render_toml(streams))
+    status_board.STREAMS.write_text(render_toml(streams), encoding="utf-8")
     return cmd_push(argparse.Namespace(dry_run=False))
 
 

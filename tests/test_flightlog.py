@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 from pytest import approx
@@ -83,7 +85,6 @@ def test_flight_state_from_flightdata_columns():
     """flight_state reads a flightdata.Flight's columns: instance suffixes for BAT,
     ISA density from the static pressure, true airspeed and the yaw wrap."""
     from types import SimpleNamespace
-    from pathlib import Path
 
     from acdesign.flightlog import LogSetup, flight_state
 
@@ -118,3 +119,46 @@ def test_flight_state_from_flightdata_columns():
     assert s.throttle.to_numpy() == approx(40) and (s["mode"] == 10).all()
     assert ((s.yaw < 0.02) | (s.yaw > 2 * np.pi - 0.02)).all()  # no swing through pi at the wrap
     assert "aoa" not in s
+
+
+def _flight_with_a_dropout(lost: tuple[float, float]):
+    """A minute of telemetry at 4 Hz in an unsteady, banking descent, with
+    nothing received between the two times."""
+    from types import SimpleNamespace
+
+    t = np.arange(0, 60, 0.25)
+    t = t[(t <= lost[0]) | (t >= lost[1])]
+    data = pd.DataFrame(
+        dict(
+            time_flight=t, pos_latitude=52.0, pos_longitude=-1.0, pos_altitude=200 - t, velocity_N=12.0, velocity_E=0.0,
+            velocity_D=1.0, attitude_roll=0.0, attitude_pitch=0.0, attitude_yaw=0.0, air_pressure=99000.0,
+            air_speed=12.0, ctun_throttle=0.0, battery_voltage=22.0, battery_current=1.0, battery_totalenergy=t / 100,
+        )
+    )  # fmt: skip
+    return SimpleNamespace(data=data)
+
+
+def test_a_telemetry_dropout_is_not_steady_flight():
+    """The straight line across a dropout must not count as a steady glide."""
+    from acdesign.flightlog import flight_state
+    from acdesign.live.bins import performance_bins
+    from acdesign.performance.model import PerformanceModel
+    from acdesign.mission.replay import replay
+
+    fl = _flight_with_a_dropout((20.0, 45.0))
+    s = flight_state(fl, rate=5.0, name="dropout")
+    assert s.gap.to_numpy() == approx(((s.t > 20.01) & (s.t < 44.99)).to_numpy())
+    assert s.energy_used.iloc[-1] == approx(s.t.iloc[-1] / 100, rel=0.01)  # the count goes on across it
+    w = steady_windows(s, "glide")
+    assert len(w) and not ((w.t1 > 20.2) & (w.t0 < 44.8)).any()
+    model = PerformanceModel.load(Path(__file__).parents[1] / "examples/solar_plane/mace2/mace2_predicted.json")
+    b = performance_bins(model, s)
+    assert len(b) and not ((b.t > 21) & (b.t < 44)).any()
+    r = replay(model, s, mask=np.ones(len(s), bool))
+    assert not ((r.t > 20.2) & (r.t < 44.8)).any()
+
+
+def test_ordinary_telemetry_has_no_gaps():
+    from acdesign.flightlog import flight_state
+
+    assert not flight_state(_flight_with_a_dropout((20.0, 20.0)), rate=5.0, name="whole").gap.any()

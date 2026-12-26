@@ -37,6 +37,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from acdesign.flightlog.state import known_samples
 from acdesign.performance.model import ENDS, G, PerformanceModel
 
 
@@ -88,7 +89,7 @@ def performance_bins(model: PerformanceModel, state: pd.DataFrame, mask: np.ndar
     cd_<end>, power (battery, W), throttle (%), thrust_power (W), eta
     (measured) and eta_<end>. See the module docstring."""
     s = settings
-    st = state if mask is None else state[np.asarray(mask, bool)]
+    st = state[known_samples(state) & (True if mask is None else np.asarray(mask, bool))]
     cols = ["t", "tas", "rho", "temperature", "alt", "vz", "roll", "power_prop"]
     if len(st) < 10:
         return pd.DataFrame(columns=["t", "kind", "cd", "eta"])

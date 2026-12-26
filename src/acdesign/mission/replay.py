@@ -17,6 +17,7 @@ the fraction of the clear-sky power the cells delivered.
 import numpy as np
 import pandas as pd
 
+from acdesign.flightlog.state import known_samples
 from acdesign.performance.model import ENDS, PerformanceModel
 
 from .environment import MissionEnvironment, Site, WindProfile
@@ -78,10 +79,12 @@ def replay(
     model's load_<end> and solar_<end> (W). `env` gives the sun (see
     replay_environment); without it there is no solar prediction. t0 is the
     state time at the environment's start (default the state's first sample, as
-    replay_environment has it); mask replaces the airborne span.
+    replay_environment has it); mask replaces the airborne span. Samples in a
+    telemetry gap were not measured and are left out.
     """
     t0 = float(state.t.iloc[0]) if t0 is None else t0
-    s = state[airborne(state) if mask is None else mask].reset_index(drop=True)
+    mask = airborne(state) if mask is None else np.asarray(mask, bool)
+    s = state[mask & known_samples(state)].reset_index(drop=True)
     dt = float(np.median(np.diff(s.t)))
     n = max(int(round(smooth / dt)), 1)
     sm = lambda c: s[c].rolling(n, center=True, min_periods=1).mean()  # noqa: E731
@@ -99,6 +102,34 @@ def replay(
         op = model.operate(tas, s.rho.to_numpy(), s.temperature.to_numpy(), mass, 1 / np.cos(roll), climb, dVdt, end)
         out[f"load_{end}"] = np.where(off, model.propulsion[end].off_power, op["power"])
         out[f"solar_{end}"] = model.solar_power(roll, s.pitch.to_numpy(), s.yaw.to_numpy(), sun, end)
+    return out
+
+
+def monitor_faults(rep: pd.DataFrame, solar_measured: bool = True, min_time: float = 60.0) -> list[str]:
+    """What a replay says is wrong with the battery monitors rather than the
+    aircraft, from the samples with the motor on: the propulsion and the solar
+    monitor the wrong way round, or one that reads nothing or backwards."""
+    d = rep[~rep.motor_off.astype(bool)].dropna(subset=["power_prop", "power_solar", "load_likely", "solar_likely"])
+    if len(d) < 2 or len(d) * float(np.median(np.diff(d.t))) < min_time:
+        return []
+    miss = lambda a, b: float((d[a] - d[b]).abs().mean())  # noqa: E731
+    load, solar = float(d.power_prop.mean()), float(d.power_solar.mean())
+    model_load, model_solar = float(d.load_likely.mean()), float(d.solar_likely.mean())
+    if solar_measured:
+        as_set = miss("power_prop", "load_likely") + miss("power_solar", "solar_likely")
+        if miss("power_solar", "load_likely") + miss("power_prop", "solar_likely") < 0.5 * as_set:
+            return [f"the battery monitors look the wrong way round: the propulsion one reads {load:.0f} W and the solar one {solar:.0f} W, "
+                    f"where the model has {model_load:.0f} W and {model_solar:.0f} W. Check propulsion_batteries and solar_batteries in the "
+                    "aircraft file"]  # fmt: skip
+    out = []
+    checks = [("propulsion", load, model_load)] + ([("solar", solar, model_solar)] if solar_measured else [])
+    for kind, seen, modelled in checks:
+        if modelled < 5.0:  # W: nothing to compare with
+            continue
+        if seen < -0.1 * modelled:
+            out.append(f"the {kind} battery monitor reads {seen:.0f} W, the wrong sign: its current sensor counts backwards")
+        elif seen < 0.05 * modelled:
+            out.append(f"the {kind} battery monitor reads {seen:.0f} W where the model has {modelled:.0f} W: it is not measuring")
     return out
 
 
