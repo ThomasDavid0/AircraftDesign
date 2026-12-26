@@ -9,12 +9,14 @@ from acdesign.performance.fit import (
     model_from_flight,
     polar_from_glides,
     polar_from_sweeps,
+    propulsion_from_powered,
     propulsion_table,
 )
 from acdesign.performance.model import (
     G,
     MomentumPropulsion,
     PerformanceModel,
+    PitchPropulsion,
     QuadraticPolar,
     TablePolar,
     isa_temperature_at_density,
@@ -184,6 +186,25 @@ def test_polynomial_propulsion_fit_recovers_a_sitl_like_battery():
     assert isinstance(p, PolynomialPropulsion) and p.c2 == approx(true.c2, rel=0.05)
     T = np.array([5.0, 10.0])
     assert fitted.propulsion["low"].power(T, 15, 1.0)[0].tolist() <= fitted.propulsion["high"].power(T, 15, 1.0)[0].tolist()
+
+
+def test_pitch_propulsion_fit_recovers_the_truth_and_saves(tmp_path):
+    true = PitchPropulsion(2, 12 * INCH, 6 * INCH, 0.75, idle_power=30.0, off_power=12.0)
+    w = synthetic_windows()
+    w = w[w.kind == "powered"].reset_index(drop=True)
+    m = true_model()
+    m.propulsion = {e: true for e in m.propulsion}
+    w["power_prop"] = m.operate(w.tas, w.rho, climb=w.climb)["power"]
+    ends = {e: TRUE_POLAR for e in ("low", "likely", "high")}
+    args = (w, ends, MASS, S, CHORD, 2, 12 * INCH, 12.0)
+    fit, _ = propulsion_from_powered(*args, n_boot=20, kind="pitch", pitch=6 * INCH)
+    assert fit["likely"].efficiency == approx(0.75, abs=0.01)
+    assert fit["likely"].idle_power == approx(30.0, abs=1.5)
+    m.propulsion = fit
+    m2 = PerformanceModel.load(m.save(tmp_path / "m.json"))
+    assert m2.operate(15.0, 0.8)["power"] == approx(m.operate(15.0, 0.8)["power"])
+    with pytest.raises(ValueError, match="pitch"):
+        propulsion_from_powered(*args, kind="pitch")
 
 
 def test_a_propulsion_table_gives_a_scalar_for_a_scalar():

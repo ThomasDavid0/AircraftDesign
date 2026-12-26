@@ -15,7 +15,9 @@ It is made of two parts, each at the three ends used across the library
   sweeps). The profile part can scale with Re as (Re / Re_ref)^n.
 - a propulsion map, battery power against thrust, airspeed and density:
   `MomentumPropulsion` (momentum theory and one overall efficiency, as fitted to
-  flight data) or `TablePropulsion` (tabulated from a `PropulsionSystem`).
+  flight data), `PitchPropulsion` (the same with the blade drag of a prop of
+  known diameter and pitch kept apart, so it carries over to another prop or
+  height better) or `TablePropulsion` (tabulated from a `PropulsionSystem`).
 
 Optionally it has a third part, the solar cells (`SolarArray`, see
 performance/solar.py): their area, efficiency at the three ends and their
@@ -35,6 +37,7 @@ from scipy.interpolate import RegularGridInterpolator
 
 from acdesign.atmosphere import ISA_LAPSE, ISA_RHO0, ISA_T0, Atmosphere, sutherland_viscosity
 
+from .propeller import pitch_prop_power
 from .solar import SolarArray
 
 G = 9.80665
@@ -169,6 +172,31 @@ class MomentumPropulsion(PropulsionMap):
 
 
 @dataclass
+class PitchPropulsion(PropulsionMap):
+    """n_props fixed-pitch props: power = idle + shaft power / efficiency, with
+    the shaft power of propeller.pitch_prop_power (ideal power plus blade drag).
+    efficiency is what is left: motor, ESC, wiring and how far the real prop is
+    from the generic one. Viscosity is taken at the ISA temperature for the
+    density. Points above max_power can't be flown."""
+
+    n_props: int
+    diameter: float  # m
+    pitch: float  # m
+    efficiency: float
+    idle_power: float = 0.0
+    off_power: float = 0.0
+    max_power: float = np.inf
+
+    def power(self, thrust, airspeed, rho):
+        T = np.clip(np.asarray(thrust, float), 0, None) / self.n_props
+        rho = np.asarray(rho, float)
+        mu = sutherland_viscosity(isa_temperature_at_density(rho))
+        shaft = self.n_props * pitch_prop_power(T, np.asarray(airspeed, float), rho, mu, self.diameter, self.pitch)
+        p = self.idle_power + shaft / self.efficiency
+        return p, p <= self.max_power
+
+
+@dataclass
 class PolynomialPropulsion(PropulsionMap):
     """power = idle + c1 T + c2 T^2, independent of airspeed: an empirical map
     for a battery power that follows the thrust but not momentum theory (ArduPilot
@@ -218,7 +246,7 @@ class TablePropulsion(PropulsionMap):
 
 
 _KINDS = {
-    c.__name__: c for c in (QuadraticPolar, TablePolar, MomentumPropulsion, PolynomialPropulsion, TablePropulsion)
+    c.__name__: c for c in (QuadraticPolar, TablePolar, MomentumPropulsion, PitchPropulsion, PolynomialPropulsion, TablePropulsion)
 }
 
 

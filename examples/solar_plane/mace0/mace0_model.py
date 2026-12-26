@@ -10,6 +10,12 @@ Makes three models (acdesign.performance.model.PerformanceModel):
 - hybrid: the predicted polar with the propulsion fitted to the same powered
   windows.
 
+The flight and hybrid models are also fitted with PitchPropulsion (named
+"flight-pitch" and "hybrid-pitch", compared but not saved), which keeps the
+drag of the lightly loaded props apart from the motor's losses. Whether they
+match CHECK_LOGS, at a lower density, better than the momentum fits is the test
+of docs/plans/mace0-performance-gap.md.
+
 The flight and hybrid models are saved to flight_test_data/ next to this script
 (not in the repository: the logs are work data). Each model is then compared
 with the fitted logs and with CHECK_LOGS, which take no part in the fit.
@@ -47,7 +53,7 @@ CHECK_LOGS = ["kenya_1.BIN"]
 # so only these glides describe the airframe's polar.
 FOLDED_GLIDE_LOGS = ["mace_02_glides_crash.bin"]
 # Two 12x6 props, as in mace0.py; not confirmed (docs/tasks/propulsion-hardware.md)
-N_PROPS, DIAMETER = 2, 12 * INCH
+N_PROPS, DIAMETER, PITCH = 2, 12 * INCH, 6 * INCH
 
 
 # Solar cells: SolarWing.cell_power (2.5 W per 0.13 m cell at 1000 W/m^2) is the
@@ -142,11 +148,14 @@ def main():
         polars=predicted.polars,
         source=f"predicted polar; propulsion fitted to {', '.join(FIT_LOGS)}",
     )
+    pitch = dict(propulsion_kind="pitch", pitch=PITCH)
+    flight_pitch = model_from_flight(folded, powered, **{**common, "name": "MACE0 flight-pitch"}, **pitch)
+    hybrid_pitch = model_from_flight(glides, powered, **{**common, "name": "MACE0 hybrid-pitch"}, polars=predicted.polars, **pitch)
     flight.solar = hybrid.solar = SOLAR
     OUT.mkdir(exist_ok=True)
     flight.save(OUT / "mace0_flight.json")
     hybrid.save(OUT / "mace0_hybrid.json")
-    print(f"\n{describe(flight)}\n{describe(hybrid)}")
+    print(f"\n{describe(flight)}\n{describe(hybrid)}\n{describe(flight_pitch)}\n{describe(hybrid_pitch)}")
     print("\nAirspeed calibration warnings (also saved in the flight and hybrid models' source)")
     for w in flight.source["airspeed_calibration"]["warnings"] + wins[CHECK_LOGS[0]][2]["calibration"].warnings:
         print(f"  {w}")
@@ -154,7 +163,7 @@ def main():
     check_g = pd.concat([wins[n][0] for n in CHECK_LOGS], ignore_index=True)
     check_p = pd.concat([wins[n][1] for n in CHECK_LOGS], ignore_index=True)
     rows = []
-    for model in (predicted, flight, hybrid):
+    for model in (predicted, flight, hybrid, flight_pitch, hybrid_pitch):
         for label, w in (("folded glides", folded), ("freewheeling glides", freewheeling), ("fit powered", powered),
                          ("check glides", check_g), ("check powered", check_p)):  # fmt: skip
             if len(w) == 0:
@@ -183,10 +192,13 @@ def main():
     print("\nBinned by airspeed, flight model")
     for w in (folded, freewheeling, powered, check_p):
         print(binned(compare(flight, w, predicted.mass)).round(3).to_string(index=False))
+    print("\nPowered windows binned by airspeed, flight-pitch model")
+    for w in (powered, check_p):
+        print(binned(compare(flight_pitch, w, predicted.mass)).round(3).to_string(index=False))
 
     V = np.arange(9, 25, 1.0)
     level = pd.DataFrame({"V": V})
-    for model in (predicted, flight, hybrid):
+    for model in (predicted, flight, hybrid, flight_pitch, hybrid_pitch):
         for end in ENDS:
             level[f"{model.name.split()[-1]}_{end}"] = model.operate(V, Atmosphere.alt(0).rho, end=end)["power"]
     print("\nLevel flight battery power at sea level (W)")
