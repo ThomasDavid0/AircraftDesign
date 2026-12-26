@@ -1,135 +1,19 @@
 from pathlib import Path
-import geometry as g
 from loguru import logger
 import numpy as np
 import pandas as pd
 
 from acdesign.environment import avl_workspace
-
-AVL_WORKSPACE = avl_workspace()
-from acdesign.aircraft import Wings
-from acdesign.aircraft.aircraft import Aircraft
-from acdesign.aircraft.wing import Wing
-from acdesign.aircraft.wing_panel import ControlSurface, WingPanel
 from acdesign.avl.avl_runner import run_avl
 from acdesign.avl.parse_avl_output import (
     parse_total_forces,
 )
+from box_kite import box_kite
+
+AVL_WORKSPACE = avl_workspace()
 
 
-aircraft = Aircraft(
-    "BoxKite",
-    [
-        Wings(
-            g.PX(0.4),
-            [
-                Wing(
-                    "btm_wing",
-                    g.Point(0.0, 0, -0.2),
-                    [
-                        WingPanel.trapz_crct(
-                            0.5,
-                            0.3,
-                            0.3,
-                            control=ControlSurface("flap", 0.3, 0.3, sdup=1.0),
-                        ),
-                        WingPanel.trapz_crct(
-                            1.5,
-                            0.3,
-                            0.15,
-                            control=ControlSurface("aileron", 0.3, 0.4, sdup=-1.0),
-                        ),
-                    ],
-                ),
-                Wing(
-                    "top_wing",
-                    g.Point(0.0, 0, 0.2),
-                    [
-                        WingPanel.trapz_crct(
-                            0.5,
-                            0.3,
-                            0.3,
-                            control=ControlSurface("flap", 0.3, 0.3, sdup=1.0),
-                        ),
-                        WingPanel.trapz_crct(
-                            1.5,
-                            0.3,
-                            0.15,
-                            control=ControlSurface("aileron", 0.3, 0.4, sdup=-1.0),
-                        ),
-                    ],
-                ),
-                Wing(
-                    "right_wing",
-                    g.Point(0.0, 0.25, 0.4),
-                    [
-                        WingPanel.trapz_crct(
-                            0.2, 0.25, 0.35, dihedral=np.radians(-90), sym=False
-                        ),
-                        WingPanel.trapz_crct(
-                            0.4, 0.35, 0.35, dihedral=np.radians(-90), sym=False
-                        ),
-                        WingPanel.trapz_crct(
-                            0.2, 0.35, 0.25, dihedral=np.radians(-90), sym=False
-                        ),
-                    ],
-                ).set_control(ControlSurface("sflap", 0.3, 0.3)),
-                Wing(
-                    "left_wing",
-                    g.Point(0.0, -0.25, 0.4),
-                    [
-                        WingPanel.trapz_crct(
-                            0.2, 0.25, 0.35, dihedral=np.radians(-90), sym=False
-                        ),
-                        WingPanel.trapz_crct(
-                            0.4, 0.35, 0.35, dihedral=np.radians(-90), sym=False
-                        ),
-                        WingPanel.trapz_crct(
-                            0.2, 0.35, 0.25, dihedral=np.radians(-90), sym=False
-                        ),
-                    ],
-                ).set_control(ControlSurface("sflap", 0.3, 0.3)),
-            ],
-        ),
-        Wings(
-            g.PX(1.8),
-            [
-                Wing(
-                    "btm_tail",
-                    g.Point(0, 0, -0.25),
-                    [WingPanel.trapz_crct(0.5, 0.2, 0.2)],
-                ).set_control(ControlSurface("elevator", 0.3, 0.3, sdup=1.0)),
-                Wing(
-                    "top_tail",
-                    g.Point(0, 0, 0.25),
-                    [WingPanel.trapz_crct(0.5, 0.2, 0.2)],
-                ).set_control(ControlSurface("elevator", 0.3, 0.3, sdup=1.0)),
-                Wing(
-                    "right_fin",
-                    g.Point(0, 0.25, 0.25),
-                    [
-                        WingPanel.trapz_crct(
-                            0.5, 0.2, 0.2, dihedral=np.radians(-90), sym=False
-                        )
-                    ],
-                ).set_control(ControlSurface("rudder", 0.3, 0.3, sdup=-1.0)),
-                Wing(
-                    "left_fin",
-                    g.Point(0, -0.25, 0.25),
-                    [
-                        WingPanel.trapz_crct(
-                            0.5, 0.2, 0.2, dihedral=np.radians(-90), sym=False
-                        )
-                    ],
-                ).set_control(ControlSurface("rudder", 0.3, 0.3, sdup=-1.0)),
-            ],
-        ),
-    ],
-    drag_items=[],
-    ref_wing=0,
-    reference_point=g.PX(0.5),
-    mass=g.Mass.point(5.0),
-)
+aircraft = box_kite()
 
 # aircraft.plot().show()
 
