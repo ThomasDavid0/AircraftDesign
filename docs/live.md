@@ -15,23 +15,26 @@ not:
 - **Battery and height** against time: the state of charge with the charge drawn
   (mAh), and the height with the waypoints, flown and then predicted to the end
   of the mission (or the two-hour horizon). Beside it is the battery at the end:
-  likely, the low-high range, mAh in all, margin over the reserve and the point
+  at the model's likely power, or, after five minutes of flight, at the power
+  measured so far if that differs from it by 2% or more; the model's low-high range, mAh in all, margin over the reserve and the point
   of no return.
 
-Alarms appear along the top: measured power outside the model's band for a
-minute, the airspeed calibration, landing below the reserve, the point of no
-return within five minutes, next legs that cannot be flown, no measured
-wind (below), and battery monitors that look wrong: the solar one missing, the two
-the wrong way round, or one that reads nothing or backwards. With the solar monitor
-missing the page goes on without it, and the charge shown is too low by what
-the cells put in. Without the propulsion monitor there is no page, and the
-error says which monitors there are.
+Alarms appear along the top: no telemetry for 10 s, measured power outside the
+model's band for a minute, the airspeed calibration, a battery voltage well below
+what the charge count says, landing below the reserve or going below it on the way,
+the point of no return within five minutes, next legs that cannot be flown, no
+measured wind (below), and battery monitors that look wrong: the solar one missing,
+the two the wrong way round, or one that reads nothing or backwards. With the solar
+monitor missing the page goes on without it, and the charge shown is too low by what
+the cells put in. Without the propulsion monitor there is no page, and the error
+says which monitors there are.
 
 ## When the link or the laptop drops out
 
 - **No telemetry**: the header counts the seconds since the last message. The page
   keeps the last state, and the battery count catches up when the link
-  returns, from the monitor's own energy count. The charts leave the gap out.
+  returns, from the monitor's own energy count. The charts leave the gap out. An alarm
+  says when most of the last five minutes is missing (messages over 3 s apart).
 - **The tool or the laptop restarted**: start it again with the same command. With
   the same `--record` file it goes on from the flight so far, with the battery
   counted from takeoff. Without `--record`, it starts from the
@@ -118,6 +121,7 @@ A small JSON file (paths relative to it). MACE2's is
 - `propulsion_batteries` / `solar_batteries`: which battery monitors (0 is
   BATT, 1 is BATT2, ...) carry the load and the solar input.
 - `airspeed_scale`: true over logged airspeed, if ARSPD_RATIO is known to be off.
+- `temperature_offset`: how much warmer the air is than the standard atmosphere, in degrees C.
 - `mass` (kg): the take-off mass, if not the model's.
 - `props`: `{"n": 1, "diameter": 0.47}` (m), for `acdesign-fit`.
 - `unconfirmed`: what is still a placeholder; the page shows it in red.

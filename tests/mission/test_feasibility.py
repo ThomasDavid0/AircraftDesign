@@ -59,3 +59,12 @@ def test_the_point_of_no_return_is_from_the_launch():
     now, later = (feasibility(sim, long, ends=("likely",), t0=t0).summary.iloc[0] for t0 in (0.0, 7200.0))
     assert later.point_of_no_return_min == approx(now.point_of_no_return_min, abs=0.01)
     assert later.point_of_no_return_min < later.duration_min
+
+
+def test_going_below_the_reserve_on_the_way_is_reported():
+    """A pack that starts under the reserve and is charged above it by the sun lands with a margin, but was below."""
+    big_sun = Loiter(0.0, 0.0, 4200.0, 100.0, time=3 * 3600.0)
+    r = feasibility(Simulator(model(), Battery(4, 10.0, 0.05, reserve=0.3), env(), SimSettings()), [Takeoff(4200.0), big_sun],
+                    ends=("low",), soc0=0.25)  # fmt: skip
+    s = r.summary.iloc[0]
+    assert s.min_margin_wh < 0 and s.soc_min <= 0.25 and s.min_margin_wh <= s.margin_wh

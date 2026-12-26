@@ -17,7 +17,7 @@ y north from home, heights AMSL):
 | NAV_LOITER_TO_ALT (31) | `Loiter` until the altitude is reached |
 | NAV_RETURN_TO_LAUNCH (20) | `Goto` home at RTL_ALTITUDE, then `Land` |
 | NAV_LAND (21) | `Land` at the point |
-| DO_CHANGE_SPEED (178) | `SetSpeed` (airspeed, param2) |
+| DO_CHANGE_SPEED (178) | `SetSpeed` (airspeed, param2; -2 is the cruise airspeed again). A ground speed (param1 1) only sets ArduPlane's minimum ground speed: skipped, with a warning |
 | DO_JUMP (177) | the items repeated param2 times (-1: `max_repeats`) |
 | NAV_SCRIPT_TIME (42702) | a `Pattern`, if `scripts` says how its command flies |
 
@@ -110,7 +110,7 @@ class Land:
 
 @dataclass
 class SetSpeed:
-    airspeed: float  # m/s
+    airspeed: float | None  # m/s EAS; None: back to the cruise airspeed
     item: int = -1
 
 
@@ -259,8 +259,11 @@ class Mission:
                 out.append(Land(*(xy if here else self._last_xy(out)), it.seq))
                 break
             elif c == DO_CHANGE_SPEED:
-                if p2 > 0 and int(p1) in (0, 1):  # airspeed (ground speed taken as airspeed)
-                    out.append(SetSpeed(p2, it.seq))
+                if int(p1) == 0 and (p2 > 0 or p2 == -2):  # -2: ArduPlane's "back to the default"
+                    out.append(SetSpeed(p2 if p2 > 0 else None, it.seq))
+                elif int(p1) == 1:
+                    logger.warning(f"{self.name} item {it.seq}: a ground speed only sets ArduPlane's minimum ground speed, "
+                                   "not the airspeed flown: skipped")  # fmt: skip
             elif c == DO_LAND_START:
                 pass
             elif c == NAV_SCRIPT_TIME and int(p1) in (scripts or {}):

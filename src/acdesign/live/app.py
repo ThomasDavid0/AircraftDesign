@@ -249,7 +249,8 @@ def energy_figure(lt: dict):
             tr = pred.track
             x = now + tr.t / 60
             mah = mah_now + cap * (float(tr.soc.iloc[0]) - tr.soc)
-            fig.add_trace(go.Scatter(x=x, y=100 * tr.soc, mode="lines", name="predicted (likely)", legendgroup="pred",
+            name = "predicted (measured power)" if pred.basis == "measured" else "predicted (likely)"
+            fig.add_trace(go.Scatter(x=x, y=100 * tr.soc, mode="lines", name=name, legendgroup="pred",
                                      line=dict(color=ORANGE, width=2, dash="dash"), customdata=mah,
                                      hovertemplate="%{y:.0f} %, %{customdata:,.0f} mAh drawn"), row=1, col=1)  # fmt: skip
             fig.add_trace(go.Scatter(x=x, y=tr.h - home_alt, mode="lines", name="predicted", legendgroup="pred",
@@ -330,20 +331,25 @@ def mission_card(lt: dict):
         return [html.Div("Mission", className="k"), html.Div("-", className="v"),
                 html.Div("waiting for the first prediction", className="s")]  # fmt: skip
     sm = pred.summary.set_index("end")
-    lk = sm.loc["likely"] if "likely" in sm.index else sm.iloc[0]
+    lk = sm.loc[pred.basis] if pred.basis in sm.index else sm.iloc[0]
     cap = 1000 * float(lt.get("capacity", np.nan))
     mah_now = float(ss.mah.iloc[-1]) if ss is not None else np.nan
     mah_end = lambda r: mah_now + cap * (est["soc_count"] - r.soc_end)  # noqa: E731
     ends = [sm.loc[e] for e in ("low", "high") if e in sm.index]
-    rng = f"low-high {min(100 * r.soc_end for r in ends):.0f}-{max(100 * r.soc_end for r in ends):.0f} %" if ends else ""
+    rng = f"model low-high {min(100 * r.soc_end for r in ends):.0f}-{max(100 * r.soc_end for r in ends):.0f} %" if ends else ""
     done = {"mission complete": "landing", "max_time reached": "the prediction's horizon"}.get(
         lk.reason, f"the end ({lk.reason})")
     pnr = lk.pnr_minutes
     pnr_txt = "past the point of no return" if pnr == 0 else (
         "no point of no return before the end" if np.isinf(pnr) else f"point of no return in {pnr:.0f} min")  # fmt: skip
+    basis = []
+    if pred.basis == "measured":
+        basis = [html.Div(f"at the power measured so far, {lk.power_scale:.2f} x model (likely: "
+                          f"{100 * sm.loc['likely'].soc_end:.0f} %)", className="s")]  # fmt: skip
     return [
         html.Div(f"Battery at {done}, in {lk.minutes_left:.0f} min", className="k"),
         html.Div([f"{100 * lk.soc_end:.0f} % ", html.Small(rng)], className="v"),
+        *basis,
         html.Div(f"{mah_end(lk):,.0f} mAh drawn in all · {mah_end(lk) - mah_now:,.0f} still to draw", className="s"),
         html.Div(f"{lk.margin_wh:+.1f} Wh over the reserve", className="bad" if lk.margin_wh < 0 else "s"),
         html.Div(pnr_txt, className="bad" if np.isfinite(pnr) and pnr < 5 else "s"),

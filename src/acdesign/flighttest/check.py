@@ -29,7 +29,9 @@ from acdesign.live.monitor import Aircraft
 from acdesign.mission.environment import MissionEnvironment, Site, WindProfile
 from acdesign.mission.feasibility import feasibility
 from acdesign.mission.simulator import SimSettings, Simulator
-from acdesign.mission.waypoints import Land, Mission, read_waypoints
+from acdesign.mission.waypoints import Land, Mission, Pattern, SetSpeed, read_waypoints
+
+from .cards import TWICE, stall_eas
 
 OK, WARN, FAIL = "ok", "warning", "FAIL"
 PACKAGES = ("dash", "plotly", "pvlib", "flightdata", "pymavlink", "ardupilot_log_reader")
@@ -85,6 +87,34 @@ def check_port(port: int, kind: str) -> Check:
     return Check(name, OK, "free")
 
 
+def _no_power_limit(model) -> bool:
+    """Whether the likely propulsion can give any power (or, for a table, any thrust in it)."""
+    p = model.propulsion["likely"]
+    return bool(np.all(p.feasible)) if hasattr(p, "feasible") else not np.isfinite(getattr(p, "max_power", 0.0))
+
+
+def check_airspeeds(ac: Aircraft, legs: list, settings: SimSettings, params: dict) -> list[Check]:
+    """The commanded airspeeds against the autopilot's limits: ArduPlane ignores
+    a DO_CHANGE_SPEED outside AIRSPEED_MIN to AIRSPEED_MAX (with no more than a
+    message), so the mission would be flown at another speed than simulated."""
+    speeds = {x.airspeed for x in legs if isinstance(x, SetSpeed | Pattern) and x.airspeed}
+    lo, hi = params.get("AIRSPEED_MIN", params.get("ARSPD_FBW_MIN")), params.get("AIRSPEED_MAX", params.get("ARSPD_FBW_MAX"))
+    out = []
+    off = sorted(v for v in speeds if (lo is not None and v < lo) or (hi is not None and v > hi))
+    if off:
+        out.append(Check("airspeeds", FAIL, f"the mission commands {', '.join(f'{v:g}' for v in off)} m/s, outside the autopilot's "
+                         f"AIRSPEED_MIN to AIRSPEED_MAX ({_g(lo)} to {_g(hi)}): ArduPlane ignores those commands"))  # fmt: skip
+    vs = stall_eas(ac.model, ac.mass) / settings.airspeed_scale
+    if lo is not None and lo < 1.1 * vs:
+        out.append(Check("airspeeds", WARN, f"AIRSPEED_MIN is {lo:g} m/s and the model's stall is at {vs:.1f}: the autopilot may slow "
+                         f"to within 10% of it (at least {1.1 * vs:.1f} avoids that)"))  # fmt: skip
+    return out
+
+
+def _g(v) -> str:
+    return "not given" if v is None else f"{v:g}"
+
+
 def check_model(ac: Aircraft) -> list[Check]:
     out = []
     if ac.unconfirmed:
@@ -97,6 +127,8 @@ def check_model(ac: Aircraft) -> list[Check]:
             out.append(Check("model", WARN, w))
     else:
         out.append(Check("model", WARN, f"{ac.model.name} is a prediction only: its power can be well below the real aircraft's"))
+    if _no_power_limit(ac.model):
+        out.append(Check("model", WARN, "no motor power limit in it: a climb the motor can't manage is not found"))
     if ac.mass is not None and abs(ac.mass / ac.model.mass - 1) > 0.15:
         out.append(Check("mass", WARN, f"{ac.mass:g} kg to fly, the model was made at {ac.model.mass:g} kg"))
     if ac.battery.reserve < 0.15:
@@ -132,7 +164,7 @@ def check_mission(ac: Aircraft, mission: Mission, site: Site, launch: pd.Timesta
                   wind_from: float = 270.0, params: dict | None = None) -> list[Check]:  # fmt: skip
     """The mission flown by the simulator from a full battery, with the autopilot's parameters."""
     params = (params or {}) | ac.params
-    settings = SimSettings.from_params(params)
+    settings = SimSettings.from_params(params, airspeed_scale=ac.setup.airspeed_scale)
     legs = mission.legs(settings.loiter_radius, settings.rtl_altitude, scripts=ac.scripts)
     if not legs:
         return [Check("mission", FAIL, f"{mission.name}: nothing in it can be flown by the simulator")]
@@ -142,6 +174,7 @@ def check_mission(ac: Aircraft, mission: Mission, site: Site, launch: pd.Timesta
                          f"{np.degrees(settings.max_bank):.0f} degrees and {settings.airspeed:.0f} m/s until the mission sets a speed"))  # fmt: skip
     if not isinstance(legs[-1], Land):
         out.append(Check("mission", WARN, f"{mission.name} does not end in a landing or return to launch"))
+    out += check_airspeeds(ac, legs, settings, params)
     hours = 8.0
     if fc is not None:
         env = fc.environment(launch, hours * 3600, "median" if fc.members > 1 else 0)
@@ -150,13 +183,22 @@ def check_mission(ac: Aircraft, mission: Mission, site: Site, launch: pd.Timesta
         env = MissionEnvironment(site, launch, hours * 3600, wind=WindProfile.uniform(wind, wind_from),
                                  solar=ac.model.solar is not None)  # fmt: skip
         weather = f"in {wind:g} m/s of wind from {wind_from:g} and a clear sky" if wind else "in calm air and a clear sky"
-    rep = feasibility(Simulator(ac.model, ac.battery, env, settings, ac.mass), legs)
+    sim = Simulator(ac.model, ac.battery, env, settings, ac.mass)
+    rep = feasibility(sim, legs)
     s = rep.summary.set_index("end")
     for end, status in (("likely", FAIL), ("high", WARN)):
         r = s.loc[end]
         what = f"{r.duration_min:.0f} min, lands at {r.soc_end:.0%} ({r.margin_wh:+.0f} Wh over the reserve) {weather}"
         name = "mission, likely" if end == "likely" else "mission, high power"
-        out.append(Check(name, OK if r.feasible else status, what + ("" if r.feasible else f": {r.problems}")))
+        dips = r.min_margin_wh < 0 <= r.margin_wh  # it counts on the sun to come back above the reserve
+        if dips:
+            what += f", after going {-r.min_margin_wh:.0f} Wh below it on the way"
+        out.append(Check(name, (WARN if dips else OK) if r.feasible else status, what + ("" if r.feasible else f": {r.problems}")))
+    if ac.model.source.get("kind") != "flight":  # MACE0 drew about 1.5 times its prediction
+        r = feasibility(Simulator(ac.model, ac.battery, env, settings, ac.mass, power_scale=TWICE), legs, ends=("likely",)).summary.iloc[0]
+        out.append(Check("mission, twice the power", OK if r.feasible else WARN,
+                         f"lands at {r.soc_end:.0%} ({r.margin_wh:+.0f} Wh over the reserve) at twice the likely power, as the model has "
+                         "not been checked in flight" + ("" if r.feasible else f": {r.problems}")))  # fmt: skip
     return out
 
 

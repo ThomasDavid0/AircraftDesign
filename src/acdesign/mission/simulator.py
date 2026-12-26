@@ -91,6 +91,8 @@ class SimSettings:
         out = {k: p[n] * f for k, (n, f) in names.items() if n in p and p[n] > 0}
         if "airspeed" not in out and p.get("TRIM_ARSPD_CM", 0) > 0:  # older firmware
             out["airspeed"] = p["TRIM_ARSPD_CM"] / 100
+        if "max_bank" not in out and p.get("LIM_ROLL_CD", 0) > 0:
+            out["max_bank"] = np.radians(p["LIM_ROLL_CD"] / 100)
         if p.get("NAVL1_LIM_BANK", 0) > 0:  # radius set by a bank limit instead: not simulated, kept as given
             out["scale_loiter_radius"] = False
         if "rtl_altitude" not in out and p.get("ALT_HOLD_RTL", 0) > 0:
@@ -104,7 +106,7 @@ def _expand_patterns(legs: list, cruise: float) -> list:
     out, current = [], cruise
     for leg in legs:
         if isinstance(leg, SetSpeed):
-            current = leg.airspeed
+            current = leg.airspeed or cruise
         if isinstance(leg, Pattern):
             out += [*leg.as_legs(), SetSpeed(current, leg.item)]
         else:
@@ -309,7 +311,7 @@ class Simulator:
             i_leg = len(_expand_patterns(legs_in[: int(start.get("leg", 0))], s.airspeed))  # index before expanding
             prev_xy = tuple(start.get("prev_xy", (a.x, a.y)))
             speeds = [leg.airspeed for leg in legs[:i_leg] if isinstance(leg, SetSpeed)]
-            V_cmd = start.get("airspeed") or (speeds[-1] if speeds else s.airspeed)
+            V_cmd = start.get("airspeed") or (speeds[-1] if speeds else None) or s.airspeed
         t_start = a.t
         rows = []
         reason = "mission complete"
@@ -321,7 +323,7 @@ class Simulator:
         while i_leg < len(legs):
             leg = legs[i_leg]
             if isinstance(leg, SetSpeed):
-                V_cmd = leg.airspeed
+                V_cmd = leg.airspeed or s.airspeed
                 i_leg += 1
                 continue
             env = self.env.at(a.t, a.h)
