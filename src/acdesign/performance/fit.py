@@ -42,7 +42,9 @@ from .model import (
 
 QUANTILES = {"low": 0.1, "likely": 0.5, "high": 0.9}
 # The propulsion table's grid: altitude (m), airspeed (m/s), thrust (N)
-TABLE_ALTITUDES = np.arange(0, 10001, 2000)
+# from below sea level, so that the densest air of a cold, high-pressure day near sea
+# level is inside it (1.48 kg/m^3 at -2000 m; the ISA's 1.225 at 0 is an ordinary day's)
+TABLE_ALTITUDES = np.arange(-2000, 10001, 2000)
 TABLE_AIRSPEEDS = np.arange(6, 41, 2.0)
 TABLE_THRUSTS = np.arange(0, 51, 2.0)
 BINS = np.arange(6, 41, 2.0)  # airspeed bins for binned()

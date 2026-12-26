@@ -50,7 +50,7 @@ def replay_check(source, aircraft: Aircraft, every: float = 60.0, horizons=(300.
             row[f"{end}_minutes_left"] = s.loc[end, "minutes_left"]
             row[f"{end}_to_landing_wh"] = s.loc[end, "energy_to_landing_wh"]
             row[f"{end}_minutes_to_landing"] = s.loc[end, "minutes_to_landing"]
-        tr = pred.track
+        tr = pred.track_likely
         for h in horizons:
             row[f"pred_{h:.0f}s_wh"] = float(np.interp(h, tr.t, tr.energy_battery)) if tr.t.iloc[-1] >= h else np.nan
         rows.append(row)

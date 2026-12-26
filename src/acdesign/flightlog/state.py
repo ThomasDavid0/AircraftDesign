@@ -103,7 +103,7 @@ def known_samples(state: pd.DataFrame) -> np.ndarray:
     return ~state["gap"].to_numpy(bool) if "gap" in state else np.ones(len(state), bool)
 
 
-def _located(d: pd.DataFrame, near: float = 0.01, max_error: float = 50.0) -> np.ndarray:
+def located_samples(d: pd.DataFrame, near: float = 0.01, max_error: float = 50.0) -> np.ndarray:
     """The samples of a Flight's data from when its position is one. Before the
     GPS has a fix, telemetry carries zeros and what the EKF drifts from them (at
     sea level off Africa), and the height follows the fix by a second or so."""
@@ -169,7 +169,7 @@ def flight_state(source, setup: LogSetup = LogSetup(), rate: float = 10.0, fligh
     t = np.arange(t0, src.max(), 1 / rate)
     s = pd.DataFrame({"t": t})
 
-    located = _located(d)
+    located = located_samples(d)
 
     def col(name_: str, i: int = 0, required: bool = True) -> np.ndarray | None:
         c = _col(name_, i)

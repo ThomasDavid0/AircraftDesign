@@ -36,7 +36,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -55,7 +55,9 @@ from acdesign.performance.model import ENDS, PerformanceModel
 MIN_WINDOWS = 5  # of a kind, to fit to them (performance.fit)
 GOOD_WINDOWS = 30  # of a kind, below which the report asks for more
 EFFICIENCY = (0.15, 0.9)  # overall, battery to thrust power: a likely fit outside it is rejected
-FULL_THROTTLE = 95.0  # %: a flight that reached it measured the motor's most power
+FULL_THROTTLE = 95.0  # %: the motor's most power is measured at or above it
+FULL_THROTTLE_TIME = 10.0  # s of it in one flight, for a figure that is not the spin-up's peak
+LOW_SOLAR = 0.85  # measured over clear-sky solar energy below which the report says the fitted model doesn't have it
 
 
 @dataclass
@@ -111,11 +113,18 @@ def _read(path: Path) -> list[tuple]:
 
 
 def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetup, mass: float,
-                  utc: pd.Timestamp | None = None, scale: float | None = None) -> LogResult:  # fmt: skip
+                  utc: pd.Timestamp | None = None, scale: float | None = None,
+                  temperature: float | None = None) -> LogResult:  # fmt: skip
     """One flight. make_state(LogSetup) gives its flight_state; utc is the time
-    at boot; scale fixes the airspeed scale instead of estimating it."""
+    at boot; scale fixes the airspeed scale instead of estimating it;
+    temperature (degrees C) is the air's at the field, which sets the density
+    (without it the standard atmosphere's, or the aircraft file's offset)."""
     notes = []
     state = make_state(setup)
+    if temperature is not None:
+        isa_ground = float(state.temperature[state.alt.idxmin()]) - setup.temperature_offset
+        setup = replace(setup, temperature_offset=temperature + 273.15 - isa_ground)
+        state = make_state(setup)
     if "throttle" not in state:
         raise ValueError(f"{name}: no throttle in the log, so glides can't be told from powered flight")
     fly = airborne(state)
@@ -125,12 +134,11 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
     c = calibration(state, name=name)
     if c["ready"]:
         cal = AirspeedCalibration(name, c["scale"], c["rms"], int(c["seconds"] * 5))
-    else:
+    elif scale is None:
         notes.append(f"airspeed scale not estimated ({c['status'].removeprefix('waiting: ')}): {setup.airspeed_scale:.3f} from the aircraft file is used")
     use = scale if scale is not None else cal.scale if cal is not None else setup.airspeed_scale
     if use != setup.airspeed_scale:
-        state = make_state(LogSetup(setup.propulsion_batteries, setup.solar_batteries, use, setup.temperature_offset,
-                                    setup.ekf_core))  # fmt: skip
+        state = make_state(replace(setup, airspeed_scale=use))
         fly = airborne(state)
     if cal is not None:
         from acdesign.flightlog.calibration import check_log
@@ -148,7 +156,9 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
         env = replay_environment(state, utc)
     along = replay(model, state, env, mass, mask=fly)
     rep = replay_summary(along)
-    notes += monitor_faults(along, solar_measured=env is not None and bool(setup.solar_batteries))
+    solar_measured = env is not None and bool(setup.solar_batteries)
+    faults = monitor_faults(along, solar_measured=solar_measured)
+    notes += faults
     try:
         resistance = fit_resistance(d)["resistance"]
         if not 0 < resistance < 1:
@@ -159,9 +169,17 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
         resistance = np.nan
     if rep["load_measured"] <= 0.1:
         notes.append("the propulsion battery monitors measured no energy: check propulsion_batteries in the aircraft file")
+    # the motor's most power: the median at full throttle, as the peak is the spin-up's
+    at_full = d.power_prop[d.throttle >= FULL_THROTTLE]
+    full_time = len(at_full) * float(np.median(np.diff(d.t)))
+    # with a monitor that looks wrong the ratio says nothing about the cells
+    if solar_measured and not faults and np.isfinite(rep["solar_ratio"]) and rep["solar_ratio"] < LOW_SOLAR:
+        notes.append(f"the solar power was {rep['solar_ratio']:.2f} of the clear-sky model's. The fitted models keep the "
+                     "predicted cells, so if the sky was clear, plans made with them count on too much: lower cell_power")  # fmt: skip
     summary = rep | dict(
         log=name, airspeed_scale=use, rms=cal.rms if cal is not None else np.nan, glides=len(glides), powered=len(powered),
-        max_power=float(d.power_prop.max()), max_throttle=float(d.throttle.max()), resistance=resistance,
+        max_power=float(at_full.median()) if full_time >= FULL_THROTTLE_TIME else np.nan, full_throttle_s=full_time,
+        full_throttle_rho=float(d.rho[at_full.index].median()) if len(at_full) else np.nan, max_throttle=float(d.throttle.max()), resistance=resistance,
         min_eas=float(d.eas.quantile(0.01)), max_eas=float(d.eas.quantile(0.99)),
         max_height=float(d.alt.max() - state.alt.min()),
     )  # fmt: skip
@@ -172,7 +190,8 @@ class NeverFlew(ValueError):
     """There is no flight in the log."""
 
 
-def analyse_log(path: Path | str, ac: Aircraft, mass: float, scale: float | None = None) -> list[LogResult]:
+def analyse_log(path: Path | str, ac: Aircraft, mass: float, scale: float | None = None,
+                temperature: float | None = None) -> list[LogResult]:  # fmt: skip
     """The flights in a log file: one, unless a .tlog went on through a restart of the aircraft."""
     path = Path(path)
     parts = _read(path)
@@ -181,13 +200,17 @@ def analyse_log(path: Path | str, ac: Aircraft, mass: float, scale: float | None
         name = path.name if len(parts) == 1 else f"{path.name} part {i}"
         try:
             out.append(analyse_state(name, partial(flight_state, source, rate=rate, name=name), ac.model, ac.setup, mass,
-                                     utc, scale))  # fmt: skip
+                                     utc, scale, temperature))  # fmt: skip
         except NeverFlew:
             if len(parts) == 1:
                 raise
             logger.info(f"{name} of {len(parts)}: the aircraft was switched on but did not fly")
+        except ValueError as e:  # a few seconds on the bench: not worth the flights either side
+            if len(parts) == 1:
+                raise
+            logger.warning(f"{name} of {len(parts)} left out: {e}")
     if not out:
-        raise NeverFlew(f"{path.name}: the aircraft never flew in any of the {len(parts)} times it was switched on")
+        raise NeverFlew(f"{path.name}: no flight that can be used in any of the {len(parts)} times it was switched on")
     return out
 
 
@@ -203,7 +226,10 @@ def fit_results(ac: Aircraft, logs: list[LogResult], check: list[LogResult] = ()
     mass = mass if mass is not None else ac.mass if ac.mass is not None else pred.mass
     if ac.props is None:
         raise ValueError('the aircraft file has no "props": {"n": 1, "diameter": metres}, needed to fit the propulsion')
-    unknown = set(freewheeling) - {x.name for x in [*logs, *check]}
+    # a file's name stands for all the flights in it
+    names = [x.name for x in [*logs, *check]]
+    freewheeling = {n for f in freewheeling for n in [x for x in names if x == f or x.startswith(f"{f} part ")] or [f]}
+    unknown = freewheeling - set(names)
     if unknown:
         raise ValueError(f"freewheeling names logs that were not given: {', '.join(sorted(unknown))}")
     name = name or pred.name.removesuffix(" predicted")
@@ -215,16 +241,21 @@ def fit_results(ac: Aircraft, logs: list[LogResult], check: list[LogResult] = ()
         notes.append(f"{len(powered)} steady powered windows, need {MIN_WINDOWS}: no model fitted. Fly level legs at constant "
                      "airspeed, 10 s or longer.")  # fmt: skip
     else:
-        full = max(x.summary["max_throttle"] for x in logs) >= FULL_THROTTLE
-        if not full:
-            notes.append("no flight reached full throttle, so the fitted models have no motor power limit: a mission's climbs are "
+        climbs = [x.summary for x in logs if np.isfinite(x.summary["max_power"])]
+        most = max(climbs, key=lambda s: s["max_power"]) if climbs else None
+        if most is not None:
+            notes.append(f"the motor power limit is {most['max_power']:.0f} W, measured at an air density of {most['full_throttle_rho']:.2f} "
+                         "kg/m^3 and held at every height. A prop at full throttle takes less power in thinner air, so climbs at "
+                         "altitude are predicted too well")  # fmt: skip
+        else:
+            notes.append(f"no flight held full throttle for {FULL_THROTTLE_TIME:.0f} s, so the fitted models have no motor power limit: a mission's climbs are "
                          "not checked against it")  # fmt: skip
         off = float(glides.power_prop.median()) if len(glides) else pred.propulsion["likely"].off_power
         if not len(glides):
             notes.append(f"no glides: the motor-off power ({off:.0f} W) is the prediction's")
         files = ", ".join(x.name for x in logs)
         common = dict(mass=mass, S=pred.S, chord=pred.chord, cl_max=pred.cl_max, n_props=ac.props[0], diameter=ac.props[1],
-                      max_power=max(x.summary["max_power"] for x in logs) if full else np.inf, off_power=off,
+                      max_power=most["max_power"] if most is not None else np.inf, off_power=off,
                       airspeed_calibration=cals)  # fmt: skip
         try:
             models["hybrid"] = model_from_flight(glides, powered, f"{name} hybrid", **common, polars=pred.polars,
@@ -248,6 +279,14 @@ def fit_results(ac: Aircraft, logs: list[LogResult], check: list[LogResult] = ()
                 del models[k]
                 notes.append(f"{k} model rejected: its overall efficiency came out at {eff:.2f}, which can't be right. Check "
                              "propulsion_batteries, the mass, the airspeed scale and the drag.")  # fmt: skip
+    # from the flights that measured it, if any did
+    used = float(np.median([x.summary["airspeed_scale"] for x in ([x for x in logs if x.calibration is not None] or logs)]))
+    if abs(used / ac.setup.airspeed_scale - 1) > 0.005:
+        notes.append(f"the models are fitted to airspeeds corrected by {used:.3f}, but the new aircraft file keeps "
+                     f"{ac.setup.airspeed_scale:.3f}. Before using it do one of these, not both: multiply ARSPD_RATIO by "
+                     f"{(used / ac.setup.airspeed_scale) ** 2:.3f}, or set airspeed_scale to {used:.3f} in the aircraft file"
+                     + (". The sensor reads high: until then the aircraft flies slower, nearer its stall, than it shows"
+                        if used < ac.setup.airspeed_scale else ""))  # fmt: skip
     for kind, w in (("glide", folded), ("powered", powered)):
         if MIN_WINDOWS <= len(w) < GOOD_WINDOWS:
             notes.append(f"only {len(w)} {kind} windows: aim for {GOOD_WINDOWS} or more, over all the test airspeeds")
@@ -265,10 +304,25 @@ def fit_results(ac: Aircraft, logs: list[LogResult], check: list[LogResult] = ()
 
 
 def fit_logs(ac: Aircraft, logs, check=(), freewheeling=(), mass: float | None = None, scale: float | None = None,
-             name: str | None = None) -> FitResult:  # fmt: skip
+             name: str | None = None, temperature: float | None = None) -> FitResult:  # fmt: skip
+    """The models fitted to log files. A flight that did not turn enough to
+    estimate its airspeed scale takes the other flights' (the median, of those
+    fitted to if any of them has one), so that all are on the same footing."""
     m = mass if mass is not None else ac.mass if ac.mass is not None else ac.model.mass
-    read = lambda paths: [x for p in paths for x in analyse_log(p, ac, m, scale)]  # noqa: E731
-    return fit_results(ac, read(logs), read(check), freewheeling, m, name)
+    fitted, checked = ([(p, analyse_log(p, ac, m, scale, temperature)) for p in paths] for paths in (logs, check))
+    if scale is None:
+        measured = [[x.summary["airspeed_scale"] for _, xs in part for x in xs if x.calibration is not None] for part in (fitted, checked)]
+        if any(measured):
+            others = float(np.median(measured[0] or measured[1]))
+            for path, xs in (*fitted, *checked):
+                if all(x.calibration is not None for x in xs):
+                    continue
+                again = {x.name: x for x in analyse_log(path, ac, m, others, temperature)}
+                for i, x in enumerate(xs):
+                    if x.calibration is None and x.name in again:
+                        xs[i] = again[x.name]
+                        xs[i].notes.insert(0, f"airspeed scale not estimated from this flight: the other flights' {others:.3f} is used")
+    return fit_results(ac, [x for _, xs in fitted for x in xs], [x for _, xs in checked for x in xs], freewheeling, m, name)
 
 
 # --- the report ----------------------------------------------------------------------
@@ -390,6 +444,8 @@ def main(argv=None):
     ap.add_argument("--freewheeling", nargs="+", default=[], metavar="LOG", help="names of logs whose glides had the prop turning, as the report gives them")
     ap.add_argument("--mass", type=float, help="take-off mass flown, kg (default: the aircraft file's)")
     ap.add_argument("--airspeed-scale", type=float, help="true over logged airspeed, instead of each log's own estimate")
+    ap.add_argument("--temperature", type=float, metavar="DEGC", help="air temperature at the field, for the density (default: the "
+                    "standard atmosphere's); 10 degrees out moves the airspeed scale by about 1.8%%")  # fmt: skip
     ap.add_argument("--use", choices=["hybrid", "flight"], default="hybrid", help="the model the new aircraft file uses")
     ap.add_argument("--out", type=Path, help="a new output folder (default: flight_test_data/fit_DATE_TIME next to the aircraft file)")
     a = ap.parse_args(argv)
@@ -399,7 +455,7 @@ def main(argv=None):
     ac = Aircraft.from_json(a.aircraft)
     out = a.out or a.aircraft.parent / "flight_test_data" / f"fit_{time.strftime('%Y%m%d_%H%M%S')}"
     try:
-        r = fit_logs(ac, a.logs, a.check, [Path(f).name for f in a.freewheeling], a.mass, a.airspeed_scale)
+        r = fit_logs(ac, a.logs, a.check, [Path(f).name for f in a.freewheeling], a.mass, a.airspeed_scale, temperature=a.temperature)
         files = write_outputs(r, ac, a.aircraft, out, a.use)
     except ValueError as e:  # a log or an aircraft file that can't be used: the message says why
         ap.exit(1, f"acdesign-fit: {e}\n")

@@ -138,6 +138,8 @@ def aircraft(predicted: bool = False, path: Path | None = None) -> tuple[Perform
         model = ac.model if ac.mass is None else replace(ac.model, mass=ac.mass)
         here = path.resolve().parent
         folder = here if "flight_test_data" in here.parts else here / "flight_test_data"
+        global SETTINGS
+        SETTINGS = replace(SETTINGS, airspeed_scale=ac.setup.airspeed_scale)  # a sensor known to misread flies another speed
         if ac.unconfirmed:
             print(f"{model.name}: still placeholders: {', '.join(ac.unconfirmed)}")
         return model, ac.battery, model.name.lower().replace(" ", "_"), folder

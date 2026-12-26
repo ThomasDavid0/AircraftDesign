@@ -132,3 +132,11 @@ def test_flying_past_the_tabulated_sun_warns():
         assert not said
     finally:
         logger.remove(sink)
+
+
+def test_the_older_bank_limit_and_the_default_airspeed():
+    assert SimSettings.from_params({"LIM_ROLL_CD": 3000}).max_bank == approx(np.radians(30))
+    legs = [SetSpeed(18.0), Goto(0.0, 1500.0, 4200.0), SetSpeed(None), Goto(0.0, 4000.0, 4200.0)]
+    d = Simulator(model(False), BATTERY, env(solar=False), SimSettings(airspeed=14.0)).run(legs).data
+    eas = d.airspeed * np.sqrt(d.rho / 1.225)
+    assert eas[d.leg == 1].max() == approx(18.0, abs=0.1) and eas.iloc[-1] == approx(14.0, abs=0.1)
