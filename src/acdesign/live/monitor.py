@@ -5,8 +5,10 @@ puts its growing `Flight` through `flight_state` (as a log is) and works out:
 
 - the state estimate (`estimate`): position from home, height, airspeed (the
   logged EAS and true), ground speed, ArduPilot's wind, load and solar power,
-  energy used and the battery's state of charge (counted from the start, and
-  from the voltage corrected for the current), the flight mode and the mission
+  energy used and the battery's state of charge (the charge counted from the
+  start as the simulator's battery counts it, and from the voltage corrected
+  for the current, with an alarm when the voltage reads well below the count:
+  a pack with less in it than the aircraft file says), the flight mode and the mission
   item;
 - the airspeed calibration on the flight so far (`calibration`, plan decision
   10): the wind-triangle scale and its warnings, once the aircraft has flown
@@ -69,6 +71,8 @@ from .bins import performance_bins
 from .predict import Prediction, forward_prediction
 
 AIRSPEED_LIMITS = AirspeedLimits()
+SOC_GAP = 0.15  # the voltage's state of charge this far below the count is an alarm
+LINK_GAP = 10.0  # s without telemetry before it is an alarm
 FLIGHT_MODES = {0: "MANUAL", 1: "CIRCLE", 2: "STABILIZE", 3: "TRAINING", 4: "ACRO", 5: "FBWA", 6: "FBWB",
                 7: "CRUISE", 8: "AUTOTUNE", 10: "AUTO", 11: "RTL", 12: "LOITER", 13: "TAKEOFF", 15: "GUIDED",
                 17: "QSTABILIZE", 18: "QHOVER", 19: "QLOITER", 20: "QLAND", 21: "QRTL", 24: "THERMAL"}  # fmt: skip
@@ -94,7 +98,8 @@ class Aircraft:
         """An aircraft file: {"model": path, "battery": {"cells", "capacity" (Ah),
         "resistance" (ohm), "chemistry" ("lipo", "li-ion" or "flat"), "voltage"
         (V per cell, for flat), "reserve"}, "propulsion_batteries": [0],
-        "solar_batteries": [], "airspeed_scale": 1.0, "waypoints": path,
+        "solar_batteries": [], "airspeed_scale": 1.0,
+        "temperature_offset": 0.0 (K from the ISA), "waypoints": path,
         "params": {...}, "mass": kg, "scripts": {"1": "circles"}, "props": {"n",
         "diameter" (m)}, "unconfirmed": ["mass", ...]}. scripts: NAV_SCRIPT_TIME
         commands and the describer of each (waypoints.SCRIPTS). props: for
@@ -178,12 +183,32 @@ def energy_drawn(state: pd.DataFrame) -> np.ndarray:
     return e - e[known[0]] if len(known) else e
 
 
-def soc_after(battery: Battery, soc0: float, used_wh):
-    """The state of charge after drawing used_wh (Wh, negative charging) from soc0."""
-    s = np.linspace(0, 1, 401)
-    e = battery.energy_between(0, s)
-    out = np.interp(np.interp(soc0, s, e) - np.asarray(used_wh, float), e, s)
-    return float(out) if np.ndim(out) == 0 else out
+def soc_counted(state: pd.DataFrame, battery: Battery, soc0: float) -> np.ndarray:
+    """The state of charge along the state, counted from soc0 as Battery.step
+    does: by charge, so the loss in the pack's resistance is in it, with
+    charge_efficiency on what goes in and nothing stored above full. The load is
+    the monitors' energy count over the voltage, which a gap in the telemetry
+    does not lose; the solar power is integrated from the samples."""
+    volts = state.voltage.ffill().bfill().to_numpy(float)
+    if not np.isfinite(volts).all():
+        volts = np.where(np.isfinite(volts), volts, battery.open_circuit(soc0))
+    load = np.diff(np.nan_to_num(energy_drawn(state)), prepend=0.0)  # Wh in each sample
+    dt = np.diff(state.t.to_numpy(float), prepend=float(state.t.iloc[0]))
+    ah = (load - np.nan_to_num(state.power_solar.to_numpy(float)) * dt / 3600) / np.maximum(volts, 1.0)
+    ah = np.where(ah < 0, ah * battery.charge_efficiency, ah)
+    soc = soc0 - np.cumsum(ah) / battery.capacity
+    soc = soc - np.maximum(np.maximum.accumulate(soc) - 1.0, 0.0)  # what a full pack could not take
+    return np.clip(soc, 0.0, 1.0)
+
+
+def soc_disagreement(est: dict, battery: Battery) -> str:
+    """The alarm when the voltage says there is well less in the pack than the
+    count; empty when it does not, or the voltage can't say (a flat curve)."""
+    count, volts = est["soc_count"], est["soc_voltage"]
+    if battery.ocv[1][-1] <= battery.ocv[1][0] or not np.isfinite(volts) or count - volts <= SOC_GAP:
+        return ""
+    return (f"battery voltage says {volts:.0%}, the charge count {count:.0%}: the pack may hold less than its {battery.capacity:g} Ah "
+            "(cold, worn, or not full at the start), so the prediction is too hopeful")  # fmt: skip
 
 
 def wind_measured(state: pd.DataFrame) -> np.ndarray:
@@ -195,9 +220,10 @@ def wind_measured(state: pd.DataFrame) -> np.ndarray:
     return np.isfinite(e) & np.isfinite(n) & ((e != 0) | (n != 0))
 
 
-def estimate(state: pd.DataFrame, battery: Battery, home: g.GPS, soc0: float, solar_wh: float,
+def estimate(state: pd.DataFrame, battery: Battery, home: g.GPS, soc0: float, solar_wh: float, soc: float,
              flying: bool | None = None) -> dict:  # fmt: skip
-    """The latest state of the aircraft (see the module docstring); the wind is
+    """The latest state of the aircraft (see the module docstring), soc its
+    counted state of charge; the wind is
     NaN when there is no estimate of it now."""
     last = state.iloc[-1]
     d = g.GPS(last.lat, last.lon, last.alt) - home if np.isfinite(last.lat) else g.Point(np.nan, np.nan, np.nan)
@@ -218,7 +244,7 @@ def estimate(state: pd.DataFrame, battery: Battery, home: g.GPS, soc0: float, so
         wind_from=float(np.degrees(np.arctan2(-wind_e, -wind_n)) % 360), rho=float(last.rho),
         power_load=float(tail.power_prop.mean()), power_solar=float(tail.power_solar.mean()),
         voltage=float(last.voltage), current=float(last.current), energy_load=used, energy_solar=solar_wh,
-        energy_net=net, soc0=soc0, soc_count=soc_after(battery, soc0, net),
+        energy_net=net, soc0=soc0, soc_count=float(soc),
         soc_voltage=float(np.clip(battery.soc_from_voltage(v_rest), 0, 1)),
         mode=FLIGHT_MODES.get(int(last.get("mode", -1)), str(int(last.get("mode", -1)))) if np.isfinite(
             last.get("mode", np.nan)) else "?",
@@ -278,6 +304,14 @@ def residual(rep: pd.DataFrame, limits: ResidualLimits = ResidualLimits()) -> di
         return dict(ready=False, alarm=False, status="waiting for flight", series=pd.DataFrame())
     dt = float(np.median(np.diff(rep.t)))
     t_end = float(rep.t.iloc[-1])
+    # where the model gives no power (outside its range) there is nothing to compare: leave the measurement out too
+    known = np.isfinite(rep[["load_low", "load_likely", "load_high"]]).all(axis=1)
+    recent_ = known[rep.t > t_end - limits.alarm_window]
+    if recent_.mean() < 0.5:
+        return dict(ready=False, alarm=True, series=pd.DataFrame(), status="the model gives no power for the conditions "
+                    f"flown (outside its range) in {1 - recent_.mean():.0%} of the last {limits.alarm_window / 60:.0f} min: the aircraft "
+                    "is not being checked against it")  # fmt: skip
+    rep = rep[known]
     out = dict(ready=True)
 
     def ratios(d):
@@ -449,7 +483,8 @@ class LiveMonitor:
         rep = replay(self.ac.model, state, env, self.ac.mass, t0=self._t_env0, mask=mask) if mask.sum() > 10 else None
         dt = 1 / self.rate
         solar_wh = float(np.nansum(state.power_solar) * dt / 3600)
-        est = estimate(state, self.ac.battery, home, self.soc0, solar_wh, bool(mask[-1]))
+        soc = soc_counted(state, self.ac.battery, self.soc0)
+        est = estimate(state, self.ac.battery, home, self.soc0, solar_wh, soc[-1], bool(mask[-1]))
         res = residual(rep, self.residual_limits) if rep is not None else dict(ready=False, alarm=False,
                                                                                  status="not flying yet")  # fmt: skip
         cal = self.latest.get("calibration")
@@ -460,13 +495,15 @@ class LiveMonitor:
             if [w.split(":")[0] for w in cal["warnings"]] != [w.split(":")[0] for w in old]:
                 for w in cal["warnings"]:
                     logger.warning(w)
-        net = energy_drawn(state) - np.nancumsum(state.power_solar.to_numpy()) * dt / 3600
         # charge drawn (mAh, solar in less load out), as the battery monitors count it
         mah = np.nancumsum(np.nan_to_num(net_i)) * dt / 3.6
-        soc_series = pd.DataFrame(dict(t=state.t, soc=soc_after(self.ac.battery, self.soc0, net), mah=mah))
+        soc_series = pd.DataFrame(dict(t=state.t, soc=soc, mah=mah))
         bins = performance_bins(self.ac.model, state, mask, self.ac.mass) if mask.sum() > 10 else None
         age = getattr(self.source, "last_message_age", 0.0)
-        alarms = ([res["status"]] if res.get("alarm") else []) + list(cal.get("warnings", []))
+        lost = ([f"no telemetry for {age:.0f} s: everything below is from before then"]
+                if np.isfinite(age) and age > LINK_GAP else [])  # fmt: skip
+        alarms = lost + ([res["status"]] if res.get("alarm") else []) + list(cal.get("warnings", []))
+        alarms += [a for a in [soc_disagreement(est, self.ac.battery)] if a]
         with self._latest_lock:  # a prediction that finished during this pass is kept
             pred = self.latest.get("prediction")
             self.latest = dict(status="ok", estimate=est, calibration=cal, residual=res, replay=rep, state=state,

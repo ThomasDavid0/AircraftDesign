@@ -1,8 +1,9 @@
 """Test cards: the airspeeds to fly and what the model expects at each, and a
 calibration mission for the autopilot.
 
-The airspeeds are indicated (equivalent) ones, as the autopilot and the ground
-station show them, from `MIN_STALL` times the predicted stall speed to
+The airspeeds are the ones the autopilot and the ground station show and take:
+equivalent airspeeds, divided by the aircraft file's airspeed_scale when the
+sensor is known to misread. They go from `MIN_STALL` times the predicted stall speed to
 `MAX_STALL` times it, within the CL range of the model's polar. For each the
 card gives the level-flight battery power, and the sink rate and time of a
 glide through a height band, at the model's low, likely and high ends.
@@ -43,6 +44,7 @@ from acdesign.performance.model import ENDS, PerformanceModel
 
 MIN_STALL, MAX_STALL = 1.25, 2.2  # x the stall speed: the slowest and fastest test airspeeds
 BANK_LIMIT = 30.0  # degrees, for the calibration mission: ArduPlane's default of 45 leaves little margin at the slowest airspeed
+TWICE = 2.0  # x the likely power: what to plan the energy on until the model has been fitted to a flight
 RELATIVE = 3  # MAV_FRAME_GLOBAL_RELATIVE_ALT
 
 
@@ -131,16 +133,17 @@ def calibration_mission(home: g.GPS, speeds, height: float = 100.0, leg: float =
 
 def mission_budget(ac: Aircraft, mission: Mission, settings: SimSettings, wind: float = 0.0) -> pd.DataFrame:
     """The mission flown by the simulator with no sun, from a full battery, at
-    the model's ends: minutes, Wh and the state of charge at landing."""
+    the model's ends and at TWICE the likely power ("twice"): minutes, Wh and
+    the state of charge at landing."""
     h = mission.home
     site = Site(float(h.lat[0]), float(h.long[0]), float(h.alt[0]), "UTC", "home")
     env = MissionEnvironment(site, pd.Timestamp("2027-01-01 12:00", tz="UTC"), 6 * 3600.0,
                              wind=WindProfile.uniform(wind, 270.0), solar=False)  # fmt: skip
     legs = mission.legs(settings.loiter_radius, settings.rtl_altitude, scripts=ac.scripts)
     rows = []
-    for end in ENDS:
-        r = Simulator(ac.model, ac.battery, env, settings, ac.mass).run(legs, end).summary
-        rows.append(dict(end=end, minutes=r["duration"] / 60, energy_wh=r["energy_battery"], soc_end=r["soc_end"], reason=r["reason"]))
+    for name, end, scale in [*((e, e, 1.0) for e in ENDS), ("twice", "likely", TWICE)]:
+        r = Simulator(ac.model, ac.battery, env, settings, ac.mass, power_scale=scale).run(legs, end).summary
+        rows.append(dict(end=name, minutes=r["duration"] / 60, energy_wh=r["energy_battery"], soc_end=r["soc_end"], reason=r["reason"]))
     return pd.DataFrame(rows)
 
 
@@ -148,7 +151,8 @@ def to_markdown(ac: Aircraft, s: CardSettings = CardSettings()) -> str:
     m = ac.model
     mass = m.mass if ac.mass is None else ac.mass
     t = card(m, mass, s)
-    vs = stall_eas(m, mass, s.altitude)
+    k = 1 / ac.setup.airspeed_scale  # what the sensor reads for an equivalent airspeed
+    vs = k * stall_eas(m, mass, s.altitude)
     out = [f"# Test card: {m.name}", ""]
     if ac.unconfirmed:
         out += [f"**Not for flight yet.** Still placeholders: {', '.join(ac.unconfirmed)}. Confirm them, make the model "
@@ -158,13 +162,15 @@ def to_markdown(ac: Aircraft, s: CardSettings = CardSettings()) -> str:
         out += ["The model is a prediction that no flight has checked. MACE0 drew about 1.5 times its predicted "
                 "power in flight, so plan the first flights' energy on twice the likely power.", ""]  # fmt: skip
     out += [
-        f"{mass:g} kg, test height {s.altitude:.0f} m above sea level. Airspeeds are indicated (EAS), m/s.", "",
+        f"{mass:g} kg, test height {s.altitude:.0f} m above sea level. Airspeeds are as the autopilot shows them (EAS"
+        + (f"; its sensor reads 1 / {ac.setup.airspeed_scale:g} of the true value, which these allow for" if k != 1 else "")
+        + "), m/s.", "",
         "| | EAS (m/s) |", "| --- | ---: |",
         f"| Stall, wings level | {vs:.1f} |",
         f"| Stall in a 45 degree bank | {vs * 2**0.25:.1f} |",
-        f"| Slowest test airspeed | {t.eas.iloc[0]:.1f} |",
-        f"| Least power (endurance) | {endurance_eas(m, mass, s.altitude):.1f} |",
-        f"| Fastest test airspeed | {t.eas.iloc[-1]:.1f} |", "",
+        f"| Slowest test airspeed | {k * t.eas.iloc[0]:.1f} |",
+        f"| Least power (endurance) | {k * endurance_eas(m, mass, s.altitude):.1f} |",
+        f"| Fastest test airspeed | {k * t.eas.iloc[-1]:.1f} |", "",
         "## At each airspeed", "",
         f"Likely value, with the model's range in brackets. The glide is from {s.glide_top:.0f} to {s.glide_bottom:.0f} m "
         "above the ground, motor off, prop folded.", "",
@@ -172,7 +178,7 @@ def to_markdown(ac: Aircraft, s: CardSettings = CardSettings()) -> str:
         "| ---: | ---: | ---: | ---: | ---: |",
     ]  # fmt: skip
     for r in t.itertuples():
-        out.append(f"| {r.eas:.1f} | {r.power_likely:.0f} ({r.power_low:.0f}-{r.power_high:.0f}) | "
+        out.append(f"| {k * r.eas:.1f} | {r.power_likely:.0f} ({r.power_low:.0f}-{r.power_high:.0f}) | "
                    f"{r.sink_likely:.2f} ({r.sink_low:.2f}-{r.sink_high:.2f}) | {r.glide_s:.0f} | {r.cl:.2f} |")  # fmt: skip
     return "\n".join(out) + "\n"
 
@@ -208,19 +214,24 @@ def main(argv=None):
     s = CardSettings(altitude=alt)
     text = to_markdown(ac, s)
     if a.waypoints:
-        v = test_airspeeds(ac.model, ac.mass, alt, 4)
+        v = np.round(test_airspeeds(ac.model, ac.mass, alt, 4) / ac.setup.airspeed_scale, 1)
         mission = calibration_mission(a.home, v, a.height, a.leg, a.course, laps=a.laps)
         mission.to_waypoints(a.waypoints)
         settings = SimSettings(airspeed=float(v[len(v) // 2]), loiter_radius=80.0, climb_max=2.0, sink_min=1.0,
-                               max_bank=np.radians(BANK_LIMIT))  # fmt: skip
+                               max_bank=np.radians(BANK_LIMIT), airspeed_scale=ac.setup.airspeed_scale)  # fmt: skip
         b = mission_budget(ac, mission, settings).set_index("end")
         text += (f"\n## Calibration mission\n\n`{a.waypoints.name}`: {a.laps} laps at each of {', '.join(f'{x:g}' for x in v)} m/s, "
                  f"legs of {a.leg:.0f} m along {a.course:.0f} degrees at {a.height:.0f} m above home, three circles, return home. "
-                 f"Set ROLL_LIMIT_DEG to {BANK_LIMIT:.0f} for it. In calm air with no sun: {b.minutes['likely']:.0f} min and {b.energy_wh['likely']:.0f} Wh "
+                 f"Set ROLL_LIMIT_DEG to {BANK_LIMIT:.0f} for it, AIRSPEED_MIN to {v.min():g} or less and AIRSPEED_MAX to {v.max():g} "
+                 f"or more: ArduPlane ignores a commanded airspeed outside them. In calm air with no sun: {b.minutes['likely']:.0f} min and {b.energy_wh['likely']:.0f} Wh "
                  f"({b.energy_wh['low']:.0f}-{b.energy_wh['high']:.0f}), landing at {b.soc_end['likely']:.0%} "
-                 f"({b.soc_end['high']:.0%} at the high-power end). Check it in Mission Planner against the field's "
+                 f"({b.soc_end['high']:.0%} at the high-power end, {b.soc_end['twice']:.0%} at twice the likely power). Check it in Mission Planner against the field's "
                  "boundaries before flying it.\n")  # fmt: skip
         bad = b[b.reason != "mission complete"]
+        low = b[(b.reason == "mission complete") & (b.soc_end < ac.battery.reserve)]
+        if len(low):
+            text += (f"\n**It lands below the {ac.battery.reserve:.0%} reserve** at: "
+                     f"{', '.join(f'{e} ({r:.0%})' for e, r in low.soc_end.items())}. Shorten it with `--laps` or `--leg`.\n")
         if len(bad):
             text += f"\n**The model does not complete it:** {', '.join(f'{e}: {r}' for e, r in bad.reason.items())}.\n"
     if a.out:

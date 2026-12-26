@@ -110,3 +110,42 @@ def test_the_command_reads_a_tlog(tmp_path, capsys):
     assert "| SITL plane | powered |" in out and "rejected" in out and "no new aircraft file" in out
     assert not (tmp_path / "aircraft.json").exists()
     assert json.loads(sitl.read_text(encoding="utf-8"))["model"] == "sitl_plane_model.json"
+
+
+def test_the_motor_limit_is_sustained_full_throttle_not_the_peak(ac):
+    """A one-sample peak is the spin-up's: it is not what the motor can hold in a climb."""
+    make = flight(truth(ac.model))
+
+    def climb(setup):
+        d = make(setup)
+        i = d.index[(d.throttle > 0) & (d.alt > 200)][:300]  # 30 s
+        d.loc[i, "throttle"] = 100.0
+        d.loc[i, "power_prop"] = np.linspace(620, 580, len(i))
+        d.loc[i[0], "power_prop"] = 2000.0
+        return d
+
+    log = fit.analyse_state("e.bin", climb, ac.model, ac.setup, ac.mass)
+    assert log.summary["max_power"] == approx(600, abs=5)
+    r = fit.fit_results(ac, [log])
+    assert r.models["hybrid"].propulsion["likely"].max_power == approx(600, abs=5)
+    assert any("thinner air" in n for n in r.notes)
+
+
+def test_the_report_says_what_to_do_about_the_airspeed_scale(fitted):
+    note = next(n for n in fitted.notes if "ARSPD_RATIO" in n)
+    assert "not both" in note and f"by {fitted.logs[0].summary['airspeed_scale'] ** 2:.3f}" in note
+
+
+def test_the_field_temperature_sets_the_density(ac):
+    """15 degrees warmer than the standard atmosphere is about 5% less dense."""
+    from acdesign.atmosphere import isa_temperature
+
+    seen = []
+
+    def make(setup):
+        seen.append(setup.temperature_offset)
+        d = flight(truth(ac.model))(setup)
+        return d.assign(temperature=isa_temperature(d.alt) + setup.temperature_offset)
+
+    fit.analyse_state("t.bin", make, ac.model, ac.setup, ac.mass, temperature=isa_temperature(100.0) - 273.15 + 15)
+    assert seen[-1] == approx(15, abs=0.1)

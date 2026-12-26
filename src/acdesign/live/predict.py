@@ -13,8 +13,10 @@ Each end of the model is flown ("low", "likely", "high" battery power, and
 "measured": likely times the measured over modelled power of the flight so
 far, once there are five minutes of it), giving the battery at landing
 against the reserve, the time to the point of no return, and whether the next
-legs can be flown. The best airspeeds in the current wind are worked out at
-the likely end: for endurance (least power), and for range along the current
+legs can be flown. The alarms and the page go by the "measured" run once there
+is one (`Prediction.basis`): an aircraft drawing 1.5 times its model's power
+does not land where the likely end says. The best airspeeds in the current wind are worked out at
+the likely end, from `MIN_STALL` times the stall speed up: for endurance (least power), and for range along the current
 leg and towards home (least energy per metre over the ground). When the
 aircraft gives no wind now, they are worked out in the wind the simulator is
 run in (the environment's: ArduPilot's of the last ten minutes, the forecast's,
@@ -40,6 +42,7 @@ from acdesign.performance.model import ENDS, PerformanceModel
 
 AUTO, RTL = 10, 11
 FEASIBILITY_LIMITS = FeasibilityLimits()
+MIN_STALL = 1.25  # x the wings-level stall speed: the slowest airspeed recommended, as the test card's slowest
 WIND_GAP = 10.0  # s without a wind estimate before it is warned of (a lost message or two is not)
 # what the simulator's wind is, by where it came from
 WIND_SOURCES = {"measured": "the aircraft's wind of the last ten minutes", "forecast": "the forecast wind", "none": "calm air"}
@@ -50,7 +53,7 @@ class Prediction:
     summary: pd.DataFrame  # one row per end
     legs: pd.DataFrame  # the next legs' checks per end
     best: dict  # best airspeeds (EAS and TAS, m/s)
-    track: pd.DataFrame  # the likely run, thinned: t, x, y, h, soc
+    track: pd.DataFrame  # the basis run, thinned: t, x, y, h, soc
     plan: str  # what is being predicted
     alarms: list[str] = field(default_factory=list)
     t: float = np.nan  # state time it is from
@@ -58,6 +61,8 @@ class Prediction:
     cloud: float = 1.0  # the fraction of the clear-sky sun it was run with, now
     forecast: str = ""  # the forecast it was run with, and its age
     wind: str = ""  # the wind it was run in, when that is not one measured now
+    basis: str = "likely"  # the end the alarms, the track and the page go by: "measured" when there is one
+    track_likely: pd.DataFrame = field(default_factory=pd.DataFrame)  # the likely run's, to check the model with
 
 
 def _local(state: pd.DataFrame, home: g.GPS) -> tuple[np.ndarray, np.ndarray]:
@@ -148,14 +153,15 @@ def best_airspeeds(model: PerformanceModel, rho: float, T: float, mass, wind_e: 
                    courses: dict[str, float], eas_scale: float = 1.0, eas_max: float = 40.0) -> dict:  # fmt: skip
     """Best airspeeds (EAS as commanded, and TAS) at the likely end: endurance
     (least power), and range along each course (radians from north; least
-    energy per metre over the ground). Searched from 1.15 x the stall speed,
+    energy per metre over the ground). Searched from MIN_STALL x the stall speed
+    (it leaves CLmax / CL at 1.35 in a 30 degree bank),
     within the polar's CL range where it has one (polar_range)."""
     k = np.sqrt(ISA_RHO0 / rho) * eas_scale  # TAS per commanded EAS
     v_stall = float(model.stall_speed(rho, mass)) / k
-    eas = np.arange(max(1.15 * v_stall, 6.0), eas_max, 0.25)
+    eas = np.arange(max(MIN_STALL * v_stall, 6.0), eas_max, 0.25)
     tas = eas * k
     op = model.operate(tas, rho, T, mass)
-    ok = op["propulsion_ok"] & (op["stall_margin"] > 1.15)
+    ok = np.asarray(op["propulsion_ok"], bool)
     in_range = ok & op["cl_in_range"]  # where the polar was fitted or predicted
     if in_range.any():
         ok = in_range
@@ -225,13 +231,14 @@ def forward_prediction(
     runs_ends = [(e, e, 1.0) for e in ends]
     if measured_ratio is not None and np.isfinite(measured_ratio):
         runs_ends.append(("measured", "likely", float(measured_ratio)))
-    rows, leg_rows, track, alarms = [], [], pd.DataFrame(), []
+    rows, leg_rows, tracks, alarms = [], [], {}, []
+    track = pd.DataFrame()
     reserve_wh = battery.energy_between(0, battery.reserve)
     if not legs:
         return Prediction(pd.DataFrame(), pd.DataFrame(), {}, track, "no mission to predict", [], est["t"], 0.0)
     for name, end, scale in runs_ends:
         sim = Simulator(model, battery, env, settings, mass, power_scale=scale)
-        run = sim.run(legs, end, soc0=est["soc_count"], heading0=np.radians(est["heading"]), start=start)
+        run = sim.run(legs, end, soc0=est["soc_count"], heading0=np.radians(est["heading"]), start=start, t0=t_env)
         d = run.data
         if len(d) == 0:
             continue
@@ -248,7 +255,8 @@ def forward_prediction(
         home = before_land.iloc[-1] if len(before_land) else d.iloc[0]
         rows.append(dict(
             end=name, reason=run.reason, minutes_left=float(d.t.iloc[-1] - t0) / 60, soc_end=soc_end,
-            margin_wh=float(battery.energy_between(0, soc_end) - reserve_wh), energy_battery_wh=float(d.energy_battery.iloc[-1]),
+            margin_wh=float(battery.energy_between(0, soc_end) - reserve_wh),
+            min_margin_wh=float(battery.energy_between(0, float(d.soc.min())) - reserve_wh), energy_battery_wh=float(d.energy_battery.iloc[-1]),
             energy_solar_wh=float(d.energy_solar.iloc[-1]), pnr_minutes=pnr, home_margin_now_wh=float(margin.margin.iloc[0]),
             power_scale=scale, minutes_to_landing=float(home.t - t0) / 60,
             energy_to_landing_wh=float(home.energy_battery),
@@ -256,9 +264,10 @@ def forward_prediction(
         lc = leg_checks(run, limits)
         lc["end"] = name
         leg_rows.append(lc.head(2))
-        if name == "likely":
+        if name in ("likely", "measured"):
             track = d[["t", "x", "y", "h", "soc", "item", "energy_battery"]].iloc[:: max(len(d) // 400, 1)].copy()
             track["t"] = track.t - t0
+            tracks[name] = track
     summary = pd.DataFrame(rows)
     if len(summary) == 0:
         return Prediction(summary, pd.DataFrame(), {}, track, plan + ": nothing left to fly", [], est["t"],
@@ -280,16 +289,23 @@ def forward_prediction(
     if warning:
         alarms.append(warning)
     best["wind"] = "" if measured_now else wind
-    lk = summary[summary.end == "likely"]
+    basis = "measured" if "measured" in set(summary.end) else "likely"
+    lk = summary[summary.end == basis]
     if len(lk):
         r = lk.iloc[0]
-        if r.margin_wh < 0:
-            alarms.append(f"likely lands {-r.margin_wh:.0f} Wh below the reserve ({r.reason})")
+        at = f" at the power measured so far ({r.power_scale:.2f} x model)" if basis == "measured" else ""
+        if not np.isfinite(r.margin_wh):
+            alarms.append("no battery prediction: the model gives no power for part of the flight (outside its range)")
+        elif r.margin_wh < 0:
+            alarms.append(f"likely lands {-r.margin_wh:.0f} Wh below the reserve{at} ({r.reason})")
+        elif r.min_margin_wh < 0:
+            alarms.append(f"goes {-r.min_margin_wh:.0f} Wh below the reserve on the way{at}, and counts on the sun to recover")
         if np.isfinite(r.pnr_minutes) and r.pnr_minutes < 5:
             alarms.append("past the point of no return" if r.pnr_minutes == 0 else
                           f"point of no return in {r.pnr_minutes:.1f} min")  # fmt: skip
-        nxt = legs_df[(legs_df.end == "likely")] if len(legs_df) else legs_df
+        nxt = legs_df[(legs_df.end == basis)] if len(legs_df) else legs_df
         for row in nxt.itertuples():
             if not row.ok:
                 alarms.append(f"leg {row.leg} ({row.kind}, item {row.item}): {row.problems}")
-    return Prediction(summary, legs_df, best, track, plan, alarms, est["t"], time.perf_counter() - t_start, wind=wind)
+    return Prediction(summary, legs_df, best, tracks.get(basis, track), plan, alarms, est["t"], time.perf_counter() - t_start,
+                      wind=wind, basis=basis, track_likely=tracks.get("likely", track))  # fmt: skip

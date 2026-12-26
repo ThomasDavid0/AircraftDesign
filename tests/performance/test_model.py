@@ -191,3 +191,11 @@ def test_a_propulsion_table_gives_a_scalar_for_a_scalar():
     p, ok = t.power(10.0, 12.0, 1.0)
     assert np.ndim(p) == 0 and float(p) == approx(105.0) and np.ndim(ok) == 0 and ok
     assert t.power(np.full(3, 10.0), 12.0, 1.0)[0].shape == (3,)
+
+
+def test_the_propulsion_table_covers_a_cold_high_pressure_day_at_sea_level():
+    """1040 hPa and -10 C is denser than the ISA at sea level: the table has it."""
+    from acdesign.performance.fit import TABLE_ALTITUDES
+
+    rho = 104000 / (287.05 * 263.15)
+    assert Atmosphere.alt(float(TABLE_ALTITUDES[0])).rho > rho > 1.225

@@ -67,6 +67,7 @@ Check on the autopilot:
 - `LOG_BITMASK` includes the battery, airspeed, attitude and throttle (CTUN) messages, and the SD card has room;
 - the battery monitor that reads the motor and electronics is in `propulsion_batteries`, and the solar input's in `solar_batteries`. The live page and `acdesign-fit` stop with an error if one named there is not in the telemetry;
 - the current sensors are calibrated against a meter: every power figure depends on them;
+- `AIRSPEED_MIN` and `AIRSPEED_MAX` hold every airspeed on the card: ArduPlane ignores a commanded airspeed outside them;
 - the airspeed sensor reads near zero with the cover on, and its tube is leak-free;
 - the ESC brake is set, so that the prop folds in the glides. A freewheeling prop added about 0.006 to MACE0's CD.
 
@@ -106,13 +107,16 @@ propulsion.
 
 - `--check` logs take no part in the fit, so they test it. Keep one back.
 - `--freewheeling LOG` leaves out the glides of a flight whose prop did not fold.
+- `--temperature` is the air temperature at the field in degrees C. Give it: without it the density is the standard
+  atmosphere's, and 10 degrees out moves the airspeed scale by about 1.8%, and the drag with it.
 - `--mass` if it changed; `--airspeed-scale` to set the scale instead of estimating it from the wind.
 
 Read "To look at" in the report first. Then:
 
 - **Load ratio** near 1 on the check flight: the fitted model is good to use.
-- **Airspeed scale** more than 3% from 1: correct `ARSPD_RATIO` before the next flight. Drag goes
-  with the cube of it.
+- **Airspeed scale** more than 3% from 1: correct `ARSPD_RATIO` before the next flight (multiply it by the
+  scale squared), or set `airspeed_scale` in the aircraft file, not both. The new `aircraft.json` keeps the old scale, and
+  the report gives both numbers. Drag goes with the cube of it.
 - **Glides over the predicted model** say whether the drag is right; **powered over predicted**
   has the propulsion in it too.
 

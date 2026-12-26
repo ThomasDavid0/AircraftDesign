@@ -91,3 +91,11 @@ def test_a_waypoint_at_zero_and_a_jump_to_nowhere(tmp_path):
 """)
     a, b = read_waypoints(p).legs()
     assert (b.x, b.y, b.alt) == (a.x, a.y, 4350.0)
+
+
+def test_a_ground_speed_command_is_not_an_airspeed(tmp_path):
+    """ArduPlane takes DO_CHANGE_SPEED type 1 as its minimum ground speed, and -2 as back to the cruise airspeed."""
+    f = tmp_path / "s.waypoints"
+    f.write_text("QGC WPL 110\n0\t1\t0\t16\t0\t0\t0\t0\t52\t-1\t100\t1\n1\t0\t3\t178\t1\t8\t0\t0\t0\t0\t0\t1\n"
+                 "2\t0\t3\t178\t0\t14\t0\t0\t0\t0\t0\t1\n3\t0\t3\t178\t0\t-2\t0\t0\t0\t0\t0\t1\n")  # fmt: skip
+    assert [(leg.item, leg.airspeed) for leg in read_waypoints(f).legs()] == [(2, 14.0), (3, None)]

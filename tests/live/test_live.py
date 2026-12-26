@@ -18,7 +18,7 @@ pytest.importorskip("flightdata")
 
 from acdesign.flightlog import LogSetup, flight_state  # noqa: E402
 from acdesign.live import Aircraft, LiveMonitor, Replay, bin_telemetry, find_leg, residual  # noqa: E402
-from acdesign.live.monitor import initial_soc  # noqa: E402
+from acdesign.live.monitor import initial_soc, soc_counted, soc_disagreement  # noqa: E402
 from acdesign.live.predict import best_airspeeds, loiter_done  # noqa: E402
 from acdesign.mission.battery import Battery  # noqa: E402
 from acdesign.mission.environment import WindProfile  # noqa: E402
@@ -346,3 +346,94 @@ def test_the_dashboard_builds(replayed, aircraft):
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_the_alarms_and_the_page_go_by_the_measured_power(replayed, aircraft, monkeypatch):
+    """An aircraft drawing 2.5 times its model's power: the likely end lands with a margin, the aircraft won't."""
+    pytest.importorskip("dash")
+    from acdesign.live import monitor
+    from acdesign.live.app import mission_card
+
+    mon = LiveMonitor(replayed, aircraft)
+    mon.update()
+    s = mon.predict().summary.set_index("end")
+    used = s.loc["likely", "energy_battery_wh"]
+    aircraft_ = Aircraft(aircraft.model, aircraft.battery, mission=aircraft.mission)
+    aircraft_.battery = Battery(3, 5.0, 0.0145, reserve=0.0)
+    left = aircraft_.battery.energy_between(0, mon.latest["estimate"]["soc_count"])
+    mon = LiveMonitor(replayed, aircraft_)
+    real = monitor.residual
+    ratio = 1.3 * left / used
+    monkeypatch.setattr(monitor, "residual", lambda rep, lim: real(rep, lim) | dict(flight=dict(ratio=ratio, seconds=400.0)))
+    mon.update()
+    pred = mon.predict()
+    s = pred.summary.set_index("end")
+    assert pred.basis == "measured" and s.loc["likely", "margin_wh"] > 0
+    assert s.loc["measured", "reason"] == "battery empty"
+    assert pred.track.soc.iloc[-1] < pred.track_likely.soc.iloc[-1]
+    assert any("point of no return" in a or "below the reserve at the power measured" in a for a in pred.alarms)
+    assert "at the power measured so far" in str(mission_card(mon.latest))
+
+
+def test_on_the_ground_the_mission_is_predicted_from_now(replayed, aircraft, monkeypatch):
+    """Not from when the tool was started: the sun and the forecast have moved on."""
+    from acdesign.live import predict
+
+    mon = LiveMonitor(replayed, aircraft)
+    mon.update()
+    mon._t_env0 -= 3600.0  # as if started an hour earlier
+    mon.latest["estimate"]["airborne"] = False
+    seen, run = [], predict.Simulator.run
+    monkeypatch.setattr(predict.Simulator, "run", lambda self, *a, **k: seen.append(k["t0"]) or run(self, *a, **k))
+    mon.predict()
+    assert min(seen) > 3600
+
+
+def test_the_charge_count_is_the_simulators_battery():
+    """Drawn, then charged past full, then drawn: the count follows Battery.step, not the energy at the terminals."""
+    b = Battery(8, 16.2, 0.03, reserve=0.3)
+    load = np.r_[np.full(3000, 400.0), np.full(9000, 50.0), np.full(3000, 400.0)]
+    solar = np.r_[np.zeros(3000), np.full(9000, 350.0), np.zeros(3000)]
+    soc, volts, true = 1.0, [], []
+    for p in load - solar:
+        r = b.step(soc, p, 1.0)
+        soc = float(r["soc"])
+        volts.append(float(r["voltage"]))
+        true.append(soc)
+    state = pd.DataFrame(dict(t=np.arange(len(load), dtype=float), voltage=volts, power_solar=solar,
+                              energy_used=np.cumsum(load) / 3600))  # fmt: skip
+    assert max(true[3000:]) == 1.0  # it filled up
+    assert soc_counted(state, b, 1.0) == approx(np.array(true), abs=2e-3)
+
+
+def test_a_pack_with_less_in_it_than_said_is_an_alarm():
+    b = Battery(8, 16.2, 0.03)
+    assert soc_disagreement(dict(soc_count=0.6, soc_voltage=0.55), b) == ""
+    assert "too hopeful" in soc_disagreement(dict(soc_count=0.6, soc_voltage=0.4), b)
+    assert soc_disagreement(dict(soc_count=0.4, soc_voltage=0.6), b) == ""
+
+
+def test_a_lost_link_is_an_alarm(replayed, aircraft):
+    src = SimpleNamespace(record=replayed.record, flight=replayed.flight, name="test", last_message_age=45.0)
+    assert any("no telemetry for 45 s" in a for a in LiveMonitor(src, aircraft).update()["alarms"])
+    src.last_message_age = 1.0
+    assert not any("no telemetry" in a for a in LiveMonitor(src, aircraft).update()["alarms"])
+
+
+def test_no_model_power_is_an_alarm_not_a_ratio():
+    """Outside the model's range it gives NaN: the residual must not divide by what is left."""
+    t = np.arange(0, 900, 0.2)
+    rep = pd.DataFrame(dict(t=t, load_low=90.0, load_likely=100.0, load_high=112.0, solar_likely=0.0, power_solar=0.0,
+                            power_prop=100.0))  # fmt: skip
+    cols = ["load_low", "load_likely", "load_high"]
+    some = rep.copy()
+    some.loc[some.t < 200, cols] = np.nan
+    assert residual(some)["flight"]["ratio"] == approx(1.0)
+    rep.loc[rep.t > 100, cols] = np.nan
+    r = residual(rep)
+    assert r["alarm"] and not r["ready"] and "no power" in r["status"]
+
+
+def test_best_airspeeds_keep_the_test_cards_margin_over_the_stall(aircraft):
+    b = best_airspeeds(aircraft.model, 1.2, 285.0, None, 0.0, 0.0, {"leg": 0.0})
+    assert b["endurance_eas"] >= 1.25 * b["stall_eas"] - 1e-9

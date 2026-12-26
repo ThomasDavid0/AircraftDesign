@@ -15,11 +15,13 @@ not:
 - **Battery and height** against time: the state of charge with the charge drawn
   (mAh), and the height with the waypoints, flown and then predicted to the end
   of the mission (or the two-hour horizon). Beside it is the battery at the end:
-  likely, the low-high range, mAh in all, margin over the reserve and the point
+  at the model's likely power, or, after five minutes of flight, at the power
+  measured so far if that differs from it by 2% or more; the model's low-high range, mAh in all, margin over the reserve and the point
   of no return.
 
-Alarms appear along the top: measured power outside the model's band for a
-minute, the airspeed calibration, landing below the reserve, the point of no
+Alarms appear along the top: no telemetry for 10 s, measured power outside the model's band for a
+minute, the airspeed calibration, a battery voltage well below what the charge count
+says, landing below the reserve or going below it on the way, the point of no
 return within five minutes, next legs that cannot be flown, and no measured
 wind (below).
 
@@ -102,6 +104,7 @@ A small JSON file (paths relative to it). MACE2's is
 - `propulsion_batteries` / `solar_batteries`: which battery monitors (0 is
   BATT, 1 is BATT2, ...) carry the load and the solar input.
 - `airspeed_scale`: true over logged airspeed, if ARSPD_RATIO is known to be off.
+- `temperature_offset`: how much warmer the air is than the standard atmosphere, in degrees C.
 - `mass` (kg): the take-off mass, if not the model's.
 - `props`: `{"n": 1, "diameter": 0.47}` (m), for `acdesign-fit`.
 - `unconfirmed`: what is still a placeholder; the page shows it in red.
