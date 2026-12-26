@@ -55,6 +55,13 @@ field or in planning. The numbers are for the placeholder MACE2.
 - **`acdesign-fit`**: a few seconds on the bench in a `.tlog` lost its other flights;
   low solar was blamed on the cells when the monitor was missing or dead;
   `--freewheeling` takes a split file's name.
+- **Airspeed scale over several flights**: one too short to measure its own was fitted
+  uncorrected beside the corrected ones, and halved the advice on ARSPD_RATIO. It now
+  takes the other flights' scale. Found in SITL, as was a prediction error shown
+  for the first seconds after switching on.
+
+The battery change out of contact was then flown in SITL on this branch, with and without
+the live tool restarted in between, and both handle it.
 
 ## Checked by hand and right
 

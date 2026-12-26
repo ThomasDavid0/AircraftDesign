@@ -572,7 +572,7 @@ class LiveMonitor:
         """The forward prediction from the latest state."""
         lt = self.latest
         state, est = lt.get("state"), lt.get("estimate")
-        if state is None or est is None or self.env is None:
+        if state is None or est is None or self.env is None or not np.isfinite(est["alt"]):  # no height before the GPS fix
             return None
         with self._predict_lock:
             # the prediction's own environment: the current wind and the cloud seen; the monitor's stays clear sky

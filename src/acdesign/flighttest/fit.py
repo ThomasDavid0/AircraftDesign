@@ -134,7 +134,7 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
     c = calibration(state, name=name)
     if c["ready"]:
         cal = AirspeedCalibration(name, c["scale"], c["rms"], int(c["seconds"] * 5))
-    else:
+    elif scale is None:
         notes.append(f"airspeed scale not estimated ({c['status'].removeprefix('waiting: ')}): {setup.airspeed_scale:.3f} from the aircraft file is used")
     use = scale if scale is not None else cal.scale if cal is not None else setup.airspeed_scale
     if use != setup.airspeed_scale:
@@ -279,7 +279,8 @@ def fit_results(ac: Aircraft, logs: list[LogResult], check: list[LogResult] = ()
                 del models[k]
                 notes.append(f"{k} model rejected: its overall efficiency came out at {eff:.2f}, which can't be right. Check "
                              "propulsion_batteries, the mass, the airspeed scale and the drag.")  # fmt: skip
-    used = float(np.median([x.summary["airspeed_scale"] for x in logs]))
+    # from the flights that measured it, if any did
+    used = float(np.median([x.summary["airspeed_scale"] for x in ([x for x in logs if x.calibration is not None] or logs)]))
     if abs(used / ac.setup.airspeed_scale - 1) > 0.005:
         notes.append(f"the models are fitted to airspeeds corrected by {used:.3f}, but the new aircraft file keeps "
                      f"{ac.setup.airspeed_scale:.3f}. Before using it do one of these, not both: multiply ARSPD_RATIO by "
@@ -304,9 +305,24 @@ def fit_results(ac: Aircraft, logs: list[LogResult], check: list[LogResult] = ()
 
 def fit_logs(ac: Aircraft, logs, check=(), freewheeling=(), mass: float | None = None, scale: float | None = None,
              name: str | None = None, temperature: float | None = None) -> FitResult:  # fmt: skip
+    """The models fitted to log files. A flight that did not turn enough to
+    estimate its airspeed scale takes the other flights' (the median, of those
+    fitted to if any of them has one), so that all are on the same footing."""
     m = mass if mass is not None else ac.mass if ac.mass is not None else ac.model.mass
-    read = lambda paths: [x for p in paths for x in analyse_log(p, ac, m, scale, temperature)]  # noqa: E731
-    return fit_results(ac, read(logs), read(check), freewheeling, m, name)
+    fitted, checked = ([(p, analyse_log(p, ac, m, scale, temperature)) for p in paths] for paths in (logs, check))
+    if scale is None:
+        measured = [[x.summary["airspeed_scale"] for _, xs in part for x in xs if x.calibration is not None] for part in (fitted, checked)]
+        if any(measured):
+            others = float(np.median(measured[0] or measured[1]))
+            for path, xs in (*fitted, *checked):
+                if all(x.calibration is not None for x in xs):
+                    continue
+                again = {x.name: x for x in analyse_log(path, ac, m, others, temperature)}
+                for i, x in enumerate(xs):
+                    if x.calibration is None and x.name in again:
+                        xs[i] = again[x.name]
+                        xs[i].notes.insert(0, f"airspeed scale not estimated from this flight: the other flights' {others:.3f} is used")
+    return fit_results(ac, [x for _, xs in fitted for x in xs], [x for _, xs in checked for x in xs], freewheeling, m, name)
 
 
 # --- the report ----------------------------------------------------------------------

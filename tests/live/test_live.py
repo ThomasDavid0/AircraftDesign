@@ -643,3 +643,13 @@ def test_home_and_the_sun_wait_for_the_gps_fix(replayed, aircraft):
     seen.data = d
     lt = mon.update()
     assert mon.env.site.lat == approx(true, abs=0.1) and lt["home"].lat[0] == approx(true, abs=0.1)
+
+
+def test_no_prediction_until_there_is_a_height(replayed, aircraft):
+    """With a mission file, home is known before the GPS has a fix."""
+    d = replayed.flight().data.copy()
+    d.iloc[:, d.columns.get_indexer(["pos_latitude", "pos_longitude", "pos_altitude"])] = 0.0
+    mon = LiveMonitor(_source(SimpleNamespace(data=d), replayed), aircraft)
+    lt = mon.update()
+    assert np.isnan(lt["estimate"]["alt"]) and mon.env is not None
+    assert mon.predict() is None

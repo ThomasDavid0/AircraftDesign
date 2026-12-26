@@ -184,3 +184,24 @@ def test_a_moment_on_the_bench_does_not_cost_the_other_flights(ac, monkeypatch):
     monkeypatch.setattr(fit, "_read", lambda path: [("bench", None, 5.0)])
     with pytest.raises(ValueError, match="battery monitor 0"):
         fit.analyse_log("day.tlog", ac, ac.mass)
+
+
+def test_a_flight_without_a_scale_of_its_own_takes_the_others(ac, monkeypatch):
+    """Uncorrected, its windows would sit beside corrected ones and halve the advice on ARSPD_RATIO."""
+    make = flight(truth(ac.model))
+
+    def state(source, setup, rate, name):
+        d = make(setup)
+        return d[d.t < 80].reset_index(drop=True) if source == "short" else d
+
+    monkeypatch.setattr(fit, "flight_state", state)
+    monkeypatch.setattr(fit, "_read", lambda path: [(s, None, 5.0) for s in ("short", "whole")])
+    r = fit.fit_logs(ac, ["day.tlog"])
+    short, whole = r.logs
+    assert short.calibration is None and whole.calibration is not None
+    scale = whole.summary["airspeed_scale"]
+    assert scale == approx(1.05, abs=0.005) and short.summary["airspeed_scale"] == scale
+    assert any("the other flights'" in n for n in short.notes) and not any("from the aircraft file" in n for n in short.notes)
+    assert f"by {scale**2:.3f}" in next(n for n in r.notes if "ARSPD_RATIO" in n)
+    alone = fit.fit_results(ac, [fit.analyse_state("s", lambda s: state("short", s, 5.0, "s"), ac.model, ac.setup, ac.mass), whole])
+    assert f"by {scale**2:.3f}" in next(n for n in alone.notes if "ARSPD_RATIO" in n)  # nor does it count without that
