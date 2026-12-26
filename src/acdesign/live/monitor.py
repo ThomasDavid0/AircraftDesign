@@ -46,7 +46,7 @@ import copy
 import threading
 import time
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import geometry as g
@@ -56,11 +56,11 @@ from loguru import logger
 
 from acdesign.flightlog import LogSetup, flight_state
 from acdesign.flightlog.calibration import AirspeedCalibration, AirspeedLimits, check_log
-from acdesign.flightlog.state import estimate_airspeed_scale
+from acdesign.flightlog.state import estimate_airspeed_scale, known_samples, missing_monitors, monitor_name
 from acdesign.mission.battery import LI_ION, LIPO, Battery
 from acdesign.mission.environment import MissionEnvironment, Site, WindProfile
 from acdesign.mission.forecast import blend_cloud, blend_wind
-from acdesign.mission.replay import airborne, replay
+from acdesign.mission.replay import airborne, monitor_faults, replay
 from acdesign.mission.simulator import SimSettings
 from acdesign.mission.waypoints import Mission, MissionItem, read_waypoints
 from acdesign.performance.model import ENDS, PerformanceModel
@@ -69,6 +69,8 @@ from .bins import performance_bins
 from .predict import Prediction, forward_prediction
 
 AIRSPEED_LIMITS = AirspeedLimits()
+RESTART_SHOWN = 120.0  # s the page says that the autopilot restarted
+MONITOR_WAIT = 10.0  # s of telemetry before a battery monitor without data counts as missing
 FLIGHT_MODES = {0: "MANUAL", 1: "CIRCLE", 2: "STABILIZE", 3: "TRAINING", 4: "ACRO", 5: "FBWA", 6: "FBWB",
                 7: "CRUISE", 8: "AUTOTUNE", 10: "AUTO", 11: "RTL", 12: "LOITER", 13: "TAKEOFF", 15: "GUIDED",
                 17: "QSTABILIZE", 18: "QHOVER", 19: "QLOITER", 20: "QLAND", 21: "QRTL", 24: "THERMAL"}  # fmt: skip
@@ -234,7 +236,7 @@ def calibration(state: pd.DataFrame, limits: AirspeedLimits = AIRSPEED_LIMITS, m
     wind-triangle scale relative to the logged airspeed, from straight, flying
     samples, once there are min_time seconds of them spread over min_sectors of
     eight heading sectors."""
-    ok = ((state.tas > 8) & (state.roll.abs() < np.radians(20))).to_numpy() & airborne(state)
+    ok = ((state.tas > 8) & (state.roll.abs() < np.radians(20))).to_numpy() & airborne(state) & known_samples(state)
     d = state[ok]
     dt = float(np.median(np.diff(state.t))) if len(state) > 1 else 0.2
     sectors = len(np.unique(np.floor(np.mod(d.yaw, 2 * np.pi) / (np.pi / 4)))) if len(d) else 0
@@ -342,6 +344,9 @@ class LiveMonitor:
         self.env: MissionEnvironment | None = None
         self._t_env0 = 0.0
         self.soc0: float | None = None
+        self._restarted = -np.inf  # when the vehicle last rebooted (monotonic clock)
+        self._solar_measured = bool(aircraft.setup.solar_batteries)
+        self._errors: dict[str, str] = {}  # what is failing now, by the pass that failed
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._cal_t = -np.inf
@@ -373,6 +378,7 @@ class LiveMonitor:
         too), and the battery may have been changed."""
         logger.warning("the vehicle's clock went back (a reboot): the battery, sun, forecast and calibration start again")
         self.env, self.fc, self.soc0, self._cal_t = None, None, None, -np.inf
+        self._restarted = time.monotonic()
         self._put(estimate=None, prediction=None, calibration=None, residual=None, replay=None, state=None, bins=None,
                   soc_series=None, alarms=[])  # fmt: skip
 
@@ -398,7 +404,6 @@ class LiveMonitor:
             try:
                 self.fc = self._forecast(site, start)
             except Exception as e:  # the prediction goes on without it
-                logger.error(f"no forecast: {e}")
                 self._error("forecast", e)
         return self.env
 
@@ -423,6 +428,22 @@ class LiveMonitor:
         logger.info(f"live prediction with the {out['describe']}")
         return out
 
+    def _setup(self, fl) -> tuple[LogSetup | None, list[str]]:
+        """How to read the flight so far, and an alarm when that is without a solar
+        monitor the aircraft file names: the rest is still worth having in
+        flight. None while the monitors' first messages may be on their way."""
+        s = self.ac.setup
+        missing = missing_monitors(fl, s.solar_batteries)
+        t = fl.data.time_flight
+        if (missing or missing_monitors(fl, s.propulsion_batteries)) and t.iloc[-1] - t.iloc[0] < MONITOR_WAIT:
+            return None, []
+        self._solar_measured = bool(s.solar_batteries) and not missing
+        if not missing:
+            return s, []
+        return replace(s, solar_batteries=tuple(i for i in s.solar_batteries if i not in missing)), [
+            f"no data from solar battery monitor {', '.join(map(monitor_name, missing))}: the charge count leaves out what those cells "
+            "put in, so it reads low, and the prediction takes the sky as the forecast's or clear"]  # fmt: skip
+
     def update(self) -> dict:
         """One pass: the flight so far through flight_state, the estimate, the
         calibration (every 30 s) and the residual."""
@@ -432,7 +453,11 @@ class LiveMonitor:
             self._put(status=f"waiting for telemetry ({e})")
             return self.latest
         self.flight_ = fl
-        state = flight_state(fl, self.ac.setup, rate=self.rate, name=getattr(self.source, "name", "live"))
+        setup, solar_alarm = self._setup(fl)
+        if setup is None:
+            self._put(status="waiting for the battery monitors")
+            return self.latest
+        state = flight_state(fl, setup, rate=self.rate, name=getattr(self.source, "name", "live"))
         if len(state) < 10:
             self._put(status="waiting for telemetry")
             return self.latest
@@ -467,6 +492,9 @@ class LiveMonitor:
         bins = performance_bins(self.ac.model, state, mask, self.ac.mass) if mask.sum() > 10 else None
         age = getattr(self.source, "last_message_age", 0.0)
         alarms = ([res["status"]] if res.get("alarm") else []) + list(cal.get("warnings", []))
+        if time.monotonic() - self._restarted < RESTART_SHOWN:
+            alarms.append("the autopilot restarted: the charts, energy and battery count start again from there")
+        alarms += solar_alarm + (monitor_faults(rep, self._solar_measured) if rep is not None else [])
         with self._latest_lock:  # a prediction that finished during this pass is kept
             pred = self.latest.get("prediction")
             self.latest = dict(status="ok", estimate=est, calibration=cal, residual=res, replay=rep, state=state,
@@ -510,7 +538,7 @@ class LiveMonitor:
                 measured = None  # no different from the likely end
             cloud = 1.0
             if env.sun is not None:
-                sr = res.get("last_300s", {}).get("solar_ratio", np.nan) if res.get("ready") else np.nan
+                sr = res.get("last_300s", {}).get("solar_ratio", np.nan) if res.get("ready") and self._solar_measured else np.nan
                 env.sun = copy.copy(env.sun)
                 if fc is not None:
                     env.sun.cloud = blend_cloud(fc["cloud"], sr, t_env, self.cloud_tau) if np.isfinite(sr) else fc["cloud"]
@@ -531,9 +559,18 @@ class LiveMonitor:
             self.latest = self.latest | dict(prediction=pred)
         return pred
 
-    def _error(self, what: str, e: Exception):
-        with self._latest_lock:
-            self.latest = self.latest | dict(errors=(self.latest.get("errors", []) + [f"{what}: {e}"])[-5:])
+    def _error(self, what: str, e: Exception | None):
+        """What is failing now (None: it works again), for the page and, once, for the log."""
+        text = f"{what}: {e}" if e is not None else None
+        if self._errors.get(what) == text:
+            return
+        if text is None:
+            del self._errors[what]
+            logger.info(f"{what}: working again")
+        else:
+            self._errors[what] = text
+            logger.error(text if isinstance(e, ValueError) else f"{text}\n{traceback.format_exc()}")
+        self._put(errors=list(self._errors.values()))
 
     # --- loops ---
 
@@ -542,8 +579,8 @@ class LiveMonitor:
             t = time.monotonic()
             try:
                 fn()
+                self._error(fn.__name__, None)
             except Exception as e:
-                logger.error(f"{fn.__name__}: {e}\n{traceback.format_exc()}")
                 self._error(fn.__name__, e)
             self._stop.wait(max(every - (time.monotonic() - t), 0.05))
 

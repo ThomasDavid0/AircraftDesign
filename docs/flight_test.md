@@ -28,6 +28,9 @@ The live page is at <http://127.0.0.1:8050>; Ctrl-C stops it. `acdesign-rehearse
 invented aircraft differs from the model, and the fit's report should find about that: 1.15 times
 the drag, an overall efficiency of 0.5 and an airspeed scale of 1.05.
 
+`examples/sitl/sitl_test_day.py` does the same with ArduPilot's own simulator (Linux only), sending live
+telemetry with dropouts, restarts or wrong battery monitors if asked; its docstring says how.
+
 ## 1. The aircraft's dimensions
 
 Put the measured values in `local/mace2/mace2_as_built.toml` (made by `--init` above), add each
@@ -65,7 +68,7 @@ without `--fetch` at the field.
 Check on the autopilot:
 
 - `LOG_BITMASK` includes the battery, airspeed, attitude and throttle (CTUN) messages, and the SD card has room;
-- the battery monitor that reads the motor and electronics is in `propulsion_batteries`, and the solar input's in `solar_batteries`. The live page and `acdesign-fit` stop with an error if one named there is not in the telemetry;
+- the battery monitor that reads the motor and electronics is in `propulsion_batteries`, and the solar input's in `solar_batteries`. If one named there has no data, `acdesign-fit` stops with an error that names it, and the live page shows an alarm; if the two are the wrong way round, both say so after a minute of powered flight;
 - the current sensors are calibrated against a meter: every power figure depends on them;
 - the airspeed sensor reads near zero with the cover on, and its tube is leak-free;
 - the ESC brake is set, so that the prop folds in the glides. A freewheeling prop added about 0.006 to MACE0's CD.
@@ -99,7 +102,8 @@ power: MACE0 needed about 1.5 times its prediction.
 uv run acdesign-fit local/mace2/mace2_aircraft.json local/mace2/logs/flight2.bin local/mace2/logs/flight3.bin --check local/mace2/logs/flight4.bin
 ```
 
-It takes `.bin` logs, or the `.tlog` from the laptop for a first look. It writes a new folder in
+It takes `.bin` logs, or the `.tlog` from the laptop for a first look: telemetry dropouts are left
+out, and a `.tlog` that ran through a battery change is split into its flights. It writes a new folder in
 `local/mace2/flight_test_data/`: `report.md`, `charts.html`, the fitted models and an
 `aircraft.json` for the live tool. The powered legs alone are not enough: the fit needs the glides to tell the drag from the
 propulsion.
