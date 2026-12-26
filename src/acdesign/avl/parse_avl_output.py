@@ -29,7 +29,8 @@ def _parse_avl_dict(f: TextIO, start: str | None, stop="-" * 50):
         elif stop in line:
             break
         elif "=" in line:
-            entries = line.strip().split()
+            # AVL leaves no space before a minus sign that fills the field ("=-0.0000578")
+            entries = line.replace("=", " = ").split()
             if len(entries) < 3:
                 continue
             for key, operator, value in zip(

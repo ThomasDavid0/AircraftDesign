@@ -16,8 +16,6 @@ def _():
 
 @app.cell
 def _(flapped_results, unflapped_results):
-    from turtle import title
-
     import numpy as np
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots   
@@ -74,16 +72,13 @@ def _(flapped_results, unflapped_results):
         yaxis1_title="Coefficient",
         height=800,
         yaxis2=dict(
-            title="Angle of Attack (deg)",
-            range=[-2, 2]
+            title="Angle of Attack (deg)"
         ),
         yaxis3=dict(
-            title="Flying Control<br>Deflection (deg)",
-            range=[-2, 2]
+            title="Flying Control<br>Deflection (deg)"
         ),
         yaxis4=dict(
-            title="Correction Control<br>Deflection (deg)",
-            range=[-1e-3, 1e-3]   
+            title="Correction Control<br>Deflection (deg)"
         )
     )
 
