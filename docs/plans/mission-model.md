@@ -485,7 +485,8 @@ Built on branch `mission-model`, with the MAVLink part in FlightData (branch
   three-minute SITL tlog at Mission Planner's usual rates (attitude and
   VFR_HUD 4 Hz, the rest 2 Hz), committed there. FlightData's own suite has
   33 failures and 1 error that are there on its `main` too (state and rotation
-  interpolation, table resampling); the 8 new tests pass.
+  interpolation, table resampling); the 8 new tests pass. (Fixed 2026-12-26 in
+  FlightData PR 4 and geometry PR 2; none affected acdesign's results.)
 - **`flight_state` from any `Flight`** (decision 2): a log's and
   telemetry's go through the same function. Without static pressure the
   density is the ISA's at the GPS altitude, without the monitors' energy count
