@@ -8,6 +8,9 @@ airspeed and atmosphere (`operate`). The power band is taken at an `end`:
   Momentum theory for a disk of the prop's diameter, times a profile
   efficiency. It assumes the prop is matched to each operating point, so it is
   optimistic off-design.
+- `PitchPropeller`: also for a prop known only by its diameter and pitch, but
+  with the blade drag kept apart from the ideal power, so it shows the loss of
+  a prop that is too lightly loaded (MACE0's in level flight).
 - `TablePropeller`: a named prop from Ct and Cp tables against J at several
   rpm (APC's published files), with the Reynolds number matched at altitude.
 - `Propeller` and `ConstantPropeller`: a fixed efficiency and rpm, for early
@@ -140,6 +143,72 @@ class MomentumPropeller(Propeller):
         with np.errstate(divide="ignore", invalid="ignore"):
             J = V / (rpm / 60 * self.diameter)
         return _point(thrust, V, shaft_power, rpm, J)
+
+
+# Fixed-pitch prop constants, least-squares fits to APC's 12x6E, 16x10E and 21x13E tables
+# (docs/review_scripts/prop_light_load.py): Ct = CT_SLOPE (J0 - J) with J0 = J0_PER_PITCH pitch / D,
+# and the blade drag power coefficient BLADE_CP (rho n D^2 / mu / 1e5)^BLADE_RE_EXPONENT
+CT_SLOPE = 0.161
+J0_PER_PITCH = 1.272
+BLADE_CP = 0.0161
+BLADE_RE_EXPONENT = -0.453
+PITCH_PROP_LOADING = (0.015, 2.2)  # T / (rho V^2 D^2) covered by the fit
+PITCH_PROP_MAX_TIP_SPEED = 200.0  # m/s; faster, compressibility adds drag the fit does not have
+
+
+def pitch_prop_rps(thrust, airspeed, rho, diameter, pitch):
+    """Revolutions per second of a fixed-pitch prop giving the thrust, from a
+    thrust coefficient linear in J."""
+    a = CT_SLOPE * J0_PER_PITCH * pitch / diameter
+    b = CT_SLOPE * airspeed / diameter
+    return (b + np.sqrt(b**2 + 4 * a * thrust / (rho * diameter**4))) / (2 * a)
+
+
+def pitch_prop_power(thrust, airspeed, rho, mu, diameter, pitch):
+    """Shaft power (W) of a fixed-pitch prop: the ideal power T (V + v_i) plus
+    the drag of its blades at the rpm the thrust needs."""
+    n = pitch_prop_rps(thrust, airspeed, rho, diameter, pitch)
+    vi = (-airspeed + np.sqrt(airspeed**2 + 8 * thrust / (rho * np.pi * diameter**2))) / 2
+    # cp rho n^3 D^5, with the powers of n together so that n = 0 gives 0
+    cp_per_n = BLADE_CP * (rho * diameter**2 / mu / 1e5) ** BLADE_RE_EXPONENT
+    return thrust * (airspeed + vi) + cp_per_n * rho * n ** (3 + BLADE_RE_EXPONENT) * diameter**5
+
+
+@dataclass
+class PitchPropeller(Propeller):
+    """A fixed-pitch propeller known only by its diameter and pitch.
+
+    Shaft power is the momentum-theory ideal power plus the drag of the blades.
+    The blade drag goes with rpm cubed whatever the thrust, so the efficiency
+    falls when the prop is lightly loaded for its size, which MomentumPropeller
+    (a fixed fraction of the ideal) leaves out. Against the three APC tables
+    its four constants were fitted to, from T / (rho V^2 D^2) = 0.015 to 2.2 at
+    10-30 m/s and 0-6000 m, the power is within 4% rms (11% at worst) and the
+    rpm within 3% rms; a prop left out of the fit is within 5% rms.
+
+    efficiency_factor is (low, likely, high), as for TablePropeller: APC's
+    tables are computed, not measured, and other makes of the same size differ.
+    Points outside that loading range or with a tip speed above 200 m/s are
+    still calculated, with prop_in_range False. Pitch / D of 0.5 to 0.63 is
+    covered; outside that it is an extrapolation.
+    """
+
+    diameter: float  # m
+    pitch: float  # m
+    efficiency_factor: tuple[float, float, float] = (0.85, 1.0, 1.05)
+
+    def operate(self, thrust, airspeed, atm: Atmosphere, end: str = "likely") -> dict:
+        factor = self.efficiency_factor[end_index(end)]
+        thrust = np.clip(np.asarray(thrust, float), 0, None)
+        V = np.asarray(airspeed, float)
+        n = pitch_prop_rps(thrust, V, atm.rho, self.diameter, self.pitch)
+        power = pitch_prop_power(thrust, V, atm.rho, atm.mu, self.diameter, self.pitch) / factor
+        with np.errstate(divide="ignore", invalid="ignore"):
+            J = V / (n * self.diameter)
+            loading = thrust / (atm.rho * V**2 * self.diameter**2)
+        lo, hi = PITCH_PROP_LOADING
+        in_range = (loading >= lo) & (loading <= hi) & (np.pi * n * self.diameter <= PITCH_PROP_MAX_TIP_SPEED)
+        return _point(thrust, V, power, 60 * n, J, in_range)
 
 
 @dataclass

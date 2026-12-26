@@ -22,3 +22,7 @@ the preliminary model; [propulsion-model.md](../plans/propulsion-model.md), "The
 rerun the powered windows with the DC motor model, then decide between leaving the warning,
 an installed-efficiency calibration (about 0.73) or a wider band. The user chose to leave it
 for now (2026-12-07).
+
+Update 2026-12-26: the gap no longer waits for this. Most of it is the props being lightly loaded,
+and the rest can be fitted to the flights ([mace0-performance-gap.md](../plans/mace0-performance-gap.md)).
+The hardware would still replace the assumed motors there.
