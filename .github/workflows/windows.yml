@@ -1,0 +1,58 @@
+# The flight-test tools on Windows, as on the field laptop: a clean install, the
+# rehearsal in docs/flight_test.md in PowerShell, the live page and the tests.
+name: windows
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["src/**", "tests/**", "packages/**", "examples/solar_plane/mace2/**", "pyproject.toml", "uv.lock", ".github/workflows/windows.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  flight-test-tools:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --all-extras
+
+      - name: Rehearse the guide
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          uv run python examples/solar_plane/mace2/mace2_as_built.py --check
+          uv run python examples/solar_plane/mace2/mace2_as_built.py --init
+          uv run python examples/solar_plane/mace2/mace2_as_built.py
+          uv run acdesign-cards local/mace2/mace2_aircraft.json "--home=52.0,-1.0,100" --waypoints local/rehearsal/calibration.waypoints --out local/rehearsal/card.md
+          uv run acdesign-rehearse local/mace2/mace2_aircraft.json local/rehearsal/calibration.waypoints --out local/rehearsal
+          "ROLL_LIMIT_DEG,30`nAIRSPEED_CRUISE,12`nWP_LOITER_RAD,80" | Set-Content local/mace2/mace2.param
+          uv run acdesign-check local/mace2/mace2_aircraft.json --waypoints local/rehearsal/calibration.waypoints --params local/mace2/mace2.param --launch "2027-01-05 11:00" --timezone Europe/London
+          uv run acdesign-fit local/mace2/mace2_aircraft.json local/rehearsal/rehearsal_powered.tlog local/rehearsal/rehearsal_glides.tlog --out local/rehearsal/fit
+
+      - name: The live page over UDP
+        if: success() || failure()
+        run: |
+          $live = "run acdesign-live --aircraft local/mace2/mace2_aircraft.json --waypoints local/rehearsal/calibration.waypoints --listen udpin:0.0.0.0:14555 --record local/mace2/logs/flight2.tlog"
+          $p = Start-Process uv $live -PassThru -NoNewWindow
+          Start-Sleep 20
+          $r = Start-Process uv "run acdesign-live --aircraft local/mace2/mace2_aircraft.json --replay local/rehearsal/rehearsal_powered.tlog --speed 20 --udp-out 127.0.0.1:14555 --port 8051" -PassThru -NoNewWindow
+          Start-Sleep 40
+          $status = (Invoke-WebRequest http://127.0.0.1:8050 -TimeoutSec 20).StatusCode
+          $size = (Get-Item local/mace2/logs/flight2.tlog).Length
+          taskkill /T /F /PID $p.Id; taskkill /T /F /PID $r.Id
+          "page $status, recorded $size bytes"
+          if ($status -ne 200 -or $size -lt 100000) { "::error::live page $status, recorded $size bytes"; exit 1 }
+          exit 0
+
+      - name: Tests
+        if: success() || failure()
+        run: uv run pytest -q

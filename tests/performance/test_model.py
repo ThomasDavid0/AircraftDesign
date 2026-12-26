@@ -18,6 +18,7 @@ from acdesign.performance.model import (
     QuadraticPolar,
     TablePolar,
     isa_temperature_at_density,
+    TablePropulsion,
 )
 from acdesign.performance.propeller import INCH, MomentumPropeller
 from acdesign.performance.propulsion import FactorMotor, PropulsionSystem
@@ -183,3 +184,10 @@ def test_polynomial_propulsion_fit_recovers_a_sitl_like_battery():
     assert isinstance(p, PolynomialPropulsion) and p.c2 == approx(true.c2, rel=0.05)
     T = np.array([5.0, 10.0])
     assert fitted.propulsion["low"].power(T, 15, 1.0)[0].tolist() <= fitted.propulsion["high"].power(T, 15, 1.0)[0].tolist()
+
+
+def test_a_propulsion_table_gives_a_scalar_for_a_scalar():
+    t = TablePropulsion([0.6, 1.3], [5, 30], [0, 50], np.full((2, 2, 2), 100.0), np.ones((2, 2, 2), bool), idle_power=5.0)
+    p, ok = t.power(10.0, 12.0, 1.0)
+    assert np.ndim(p) == 0 and float(p) == approx(105.0) and np.ndim(ok) == 0 and ok
+    assert t.power(np.full(3, 10.0), 12.0, 1.0)[0].shape == (3,)
