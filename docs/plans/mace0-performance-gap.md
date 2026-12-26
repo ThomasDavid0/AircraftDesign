@@ -1,9 +1,8 @@
 ---
-state: needs-decision
-code: branch
-next: "User: merge as an option (recommended: no default changes); MACE2's own flights then settle which prop model it uses"
+state: done
+code: main
+next: "Done: merged as an option, defaults unchanged (user, 2026-12-26); MACE2's own flights then settle its prop model"
 updated: 2026-12-26
-where: "branch claude/project-thread-s9163z"
 ---
 
 # Accounting for MACE0's performance gap
