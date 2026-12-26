@@ -46,6 +46,11 @@ This assumes the props really are 12x6 and behave roughly like APC's; they are f
 APC's are not. The motors are a guessed range (I0 2-6% of rated current, 5-15% copper loss at
 rated power), not data.
 
+One lead on the airspeed scale, not checked: `mace0_model.py` takes standard-atmosphere
+temperatures. Air 10 C warmer than standard makes the true airspeed 1.8% too low, so the fitted
+scale comes out 1.8% too high and the glide CD about 3.5% too low. Set each log's
+`LogSetup.temperature_offset` from that day's air temperature before reading much into the scale.
+
 ## The model
 
 `PitchPropeller(diameter, pitch)`: ideal power plus blade drag at the rpm the thrust needs, with four
