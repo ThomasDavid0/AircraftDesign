@@ -37,16 +37,14 @@ Section 4, not changed:
   chord, so the fraction grows where the chord is larger. A 20% control on a 0.3 m panel
   followed by one tapering to 0.1 m reaches 60% at the inner panel's end and starts
   again at 20%. The F3A wing's 30% flap is 42% over its middle. MACE0 and MACE2 have single-panel controls and are not affected.
-- `Atmosphere.alt` holds the 30 km values above the table, and warns in pandas: fixed on
-  the mission-model branch (pull request 9).
-- 9.81 is defined in three modules and 4.0 V per cell in two. The cell width `pw` is
+- Gravity is defined in several modules, as 9.81 or 9.80665, and 4.0 V per cell in two. The cell width `pw` is
   still a module constant. `SolarWing.ncols` has its own default gap and nothing calls it.
 - `Wing.plot(mode)` does nothing.
-- Ruff is in the dev group and passes, but there is no CI or pre-commit hook to run it.
+- Ruff is in the dev group, but neither CI nor a pre-commit hook runs it.
 
 Fixed in section 4: `cell_power` is a field of `SolarWing` and the wrong type hints named
 there are corrected (both now); file handles, printing in `Airfoil.download`, polar
-extrapolation and lint were fixed before.
+extrapolation and lint were fixed before; `Atmosphere.alt` was fixed with the mission model.
 
 Section 5: the old failures are gone. The four tests that fetch from the UIUC site fail
 without access to it. The tests asked for on #1, #3, #5, #7, #9 and #10 exist; the MACE2

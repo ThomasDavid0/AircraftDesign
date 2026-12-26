@@ -15,7 +15,7 @@ from acdesign.aircraft.wings import Wings
 from acdesign.atmosphere import Atmosphere
 from acdesign.avl.avl_runner import AVLError, run_avl
 from acdesign.avl.keywords import kwdict
-from acdesign.avl.parse_avl_output import parse_strip_force_df, parse_total_forces
+from acdesign.avl.parse_avl_output import parse_strip_force_df, parse_total_forces, with_strip_positions
 from acdesign.environment import avl_workspace as get_avl_workspace
 from acdesign.performance.drag import DragItem, FlightCalibration, combine_ranges
 from acdesign.performance.propulsion import PropulsionSystem
@@ -265,7 +265,9 @@ class Aircraft:
         total_file = Path(avl_workspace, f"total_forces_{case_name}.out")
         strip_file = Path(avl_workspace, f"strip_forces_{case_name}.out")
         total_file.unlink(missing_ok=True)
+        element_file = Path(avl_workspace, f"element_forces_{case_name}.out")
         strip_file.unlink(missing_ok=True)
+        element_file.unlink(missing_ok=True)
         run_avl(
             [
                 "load geom.avl",
@@ -276,6 +278,7 @@ class Aircraft:
                 "x",
                 f"ft {total_file.name}",
                 f"fs {strip_file.name}",
+                f"fe {element_file.name}",
                 " ",
                 "QUIT",
             ],
@@ -295,7 +298,7 @@ class Aircraft:
                 f"(asked {cl:.4f}), Cmtot={tfdf['Cmtot']:.2e}, Cntot={tfdf['Cntot']:.2e}"
             )
 
-        sfdf = parse_strip_force_df(strip_file).loc[
+        sfdf = with_strip_positions(parse_strip_force_df(strip_file), element_file).loc[
             :, ["surface_id", "surface", "Xle", "Yle", "Zle", "Chord", "Area", "cl", "cd"]
         ]
         sfdf = sfdf.assign(re=atm.rho * u * sfdf.Chord / atm.mu)

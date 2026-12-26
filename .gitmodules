@@ -1,0 +1,9 @@
+[submodule "packages/FlightData"]
+	path = packages/FlightData
+	url = https://github.com/PyFlightCoach/FlightData.git
+[submodule "packages/ArdupilotLogReader"]
+	path = packages/ArdupilotLogReader
+	url = https://github.com/PyFlightCoach/ArdupilotLogReader.git
+[submodule "packages/geometry"]
+	path = packages/geometry
+	url = https://github.com/PyFlightCoach/geometry.git
