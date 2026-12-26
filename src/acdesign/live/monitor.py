@@ -347,9 +347,11 @@ def residual(rep: pd.DataFrame, limits: ResidualLimits = ResidualLimits()) -> di
         out[f"last_{w:.0f}s"] = ratios(rep[rep.t > t_end - w])
     out["flight"] = ratios(rep)
     # rolling alarm-window ratio, for the chart and the alarm
-    n = max(int(round(limits.alarm_window / dt)), 1)
-    roll = rep[["power_prop", "load_low", "load_likely", "load_high", "power_solar", "solar_likely"]].rolling(
-        n, min_periods=max(n // 4, 1)).sum()  # fmt: skip
+    # by time, not a number of samples, which would reach further back over a dropout
+    quarter = max(int(round(limits.alarm_window / dt)) // 4, 1)
+    roll = rep[["power_prop", "load_low", "load_likely", "load_high", "power_solar", "solar_likely"]].set_index(
+        pd.to_timedelta(rep.t.to_numpy(), unit="s")).rolling(f"{limits.alarm_window}s", min_periods=quarter).sum()  # fmt: skip
+    roll.index = rep.index
     series = pd.DataFrame(dict(t=rep.t, ratio=roll.power_prop / roll.load_likely, low=roll.load_low / roll.load_likely,
                                high=roll.load_high / roll.load_likely,
                                solar_ratio=roll.power_solar / roll.solar_likely.where(roll.solar_likely > 0)))  # fmt: skip
@@ -363,14 +365,16 @@ def residual(rep: pd.DataFrame, limits: ResidualLimits = ResidualLimits()) -> di
         if not o:
             break
         run += 1
-    held = run * dt
-    a = out[f"last_{limits.alarm_window:.0f}s"]
-    alarm = held >= limits.hold and len(rep) * dt >= limits.min_time
+    held = float(rep.t.iloc[-1] - rep.t.iloc[-run]) + dt if run else 0.0  # with any dropout in it
+    a = series.iloc[-1]  # what the alarm is on, so the words agree with it
+    alarm = run * dt >= limits.hold and len(rep) * dt >= limits.min_time
     out.update(alarm=alarm, outside_for=held, series=series)
     if alarm:
         way = "above the model's high end: more drag, a weaker propulsion or more electrical load than modelled" if a[
             "ratio"] > a["high"] else "below the model's low end: less drag or a better propulsion than modelled"
         out["status"] = f"measured power {a['ratio']:.2f} x model for {held:.0f} s, {way}"
+    elif not np.isfinite(a["ratio"]):  # just after takeoff or a long dropout
+        out["status"] = "waiting for more flight to compare"
     else:
         a_in = a["low"] <= a["ratio"] <= a["high"]
         out["status"] = ("within the model's band" if a_in else "outside the model's band, within the alarm's "

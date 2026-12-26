@@ -653,3 +653,25 @@ def test_no_prediction_until_there_is_a_height(replayed, aircraft):
     lt = mon.update()
     assert np.isnan(lt["estimate"]["alt"]) and mon.env is not None
     assert mon.predict() is None
+
+
+def test_the_alarm_says_the_right_way_after_a_dropout():
+    """The windows are of time: a dropout does not make them reach back to an older leg."""
+    t = np.arange(0, 1500, 0.2)
+    ratio = np.where(t < 700, 1.4, 1.2)
+    rep = pd.DataFrame(dict(t=t, load_low=75.0, load_likely=100.0, load_high=133.0, solar_likely=0.0, power_solar=0.0,
+                            power_prop=100.0 * ratio))[(t < 700) | (t > 820)]  # fmt: skip
+    for now in np.arange(300, 1500, 20):
+        r = residual(rep[rep.t <= now])
+        assert "below" not in r["status"]
+        assert r["series"].ratio.iloc[-1] == approx(r["last_300s"]["ratio"])
+        if now == 680:
+            assert r["alarm"] and "above" in r["status"]
+        if now > 1120:
+            assert not r["alarm"]
+    assert "waiting" in residual(rep[rep.t < 30])["status"]  # too little to say inside or outside
+    # the time outside the band has the dropout in it, but the dropout alone does not raise the alarm
+    high = rep.assign(power_prop=140.0)
+    assert residual(high)["outside_for"] == approx(1500 - 120, abs=1)
+    late = high.assign(power_prop=np.where(high.t < 690, 100.0, 300.0))
+    assert not residual(late[late.t < 860])["alarm"]

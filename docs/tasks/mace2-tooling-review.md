@@ -59,6 +59,8 @@ field or in planning. The numbers are for the placeholder MACE2.
   uncorrected beside the corrected ones, and halved the advice on ARSPD_RATIO. It now
   takes the other flights' scale. Found in SITL, as was a prediction error shown
   for the first seconds after switching on.
+- **Power alarm after a dropout**: it averaged the last 300 s of samples, not of time, so it
+  could reach back to an older leg and say "below the model" with the aircraft above it. Also from SITL.
 
 The battery change out of contact was then flown in SITL on this branch, with and without
 the live tool restarted in between, and both handle it.
