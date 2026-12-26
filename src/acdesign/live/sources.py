@@ -69,9 +69,12 @@ def _tlog_messages(path: str | Path):
     from pymavlink import mavutil
 
     mlog = mavutil.mavlink_connection(str(path), notimestamps=False, robust_parsing=True)
-    while (m := mlog.recv_msg()) is not None:
-        if m.get_type() != "BAD_DATA":
-            yield m
+    try:
+        while (m := mlog.recv_msg()) is not None:
+            if m.get_type() != "BAD_DATA":
+                yield m
+    finally:
+        mlog.close()  # Windows does not let an open file be moved or deleted
 
 
 RESUME_WITHIN = 2 * 3600.0  # s since its last message for a .tlog to be of the flight still going on
