@@ -20,6 +20,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from .state import known_samples
+
 G = 9.80665
 
 
@@ -58,8 +60,8 @@ def _steady(s: pd.DataFrame, kind: str, rules: WindowRules) -> tuple[np.ndarray,
         ok &= s.throttle <= rules.glide_throttle
     else:
         ok &= (s.throttle >= rules.min_throttle) & (s.power_prop >= rules.min_power)
-    ok = ok.to_numpy().copy()  # pandas 3 hands out a read-only view
-    # a gap in time also breaks a run
+    ok = ok.to_numpy() & known_samples(s)
+    # a gap in the samples also breaks a run
     ok[1:] &= np.diff(s.t) < 1.5 * dt
     return ok, dt
 

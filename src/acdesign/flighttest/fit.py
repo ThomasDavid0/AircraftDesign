@@ -37,6 +37,7 @@ import argparse
 import json
 import time
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -44,9 +45,10 @@ import pandas as pd
 from loguru import logger
 
 from acdesign.flightlog import AirspeedCalibration, FlightLog, LogSetup, flight_state, steady_windows
+from acdesign.flightlog.state import known_samples
 from acdesign.live.monitor import Aircraft, calibration
 from acdesign.mission.battery import fit_resistance
-from acdesign.mission.replay import airborne, log_utc, replay, replay_environment, replay_summary
+from acdesign.mission.replay import airborne, log_utc, monitor_faults, replay, replay_environment, replay_summary
 from acdesign.performance.fit import binned, compare, model_from_flight
 from acdesign.performance.model import ENDS, PerformanceModel
 
@@ -87,23 +89,27 @@ class FitResult:
         return float(np.median(r)) if r else None
 
 
-def _read(path: Path):
-    """(source for flight_state, its Flight, UTC at boot or None, sample rate)."""
+def _read(path: Path) -> list[tuple]:
+    """(source for flight_state, UTC at boot or None, sample rate) of each time the
+    aircraft was switched on in the file: one in a .bin, any number in a .tlog."""
     if path.suffix.lower() == ".tlog":
-        from acdesign.live.sources import Replay
+        from acdesign.live.sources import tlog_records
 
-        rec = Replay.from_tlog(path, speed=None).run_all().record  # with the throttle and the other live columns
-        off = rec.utc_offset()
-        fl = rec.flight()
-        utc = pd.Timestamp(off, unit="s", tz="UTC") if off is not None else None
-        return fl, utc, 5.0
+        out = []
+        for rec in tlog_records(path):  # with the throttle and the other live columns
+            if len(rec):
+                off = rec.utc_offset()
+                out.append((rec.flight(), pd.Timestamp(off, unit="s", tz="UTC") if off is not None else None, 5.0))
+        if not out:
+            raise ValueError(f"{path.name}: no telemetry from an aircraft in it")
+        return out
     log = FlightLog.read(path)
     try:
         utc = log_utc(log)
     except (KeyError, ValueError) as e:
         logger.warning(f"{path.name}: no time of day, so no solar comparison ({e})")
         utc = None
-    return log, utc, 10.0
+    return [(log, utc, 10.0)]
 
 
 def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetup, mass: float,
@@ -123,7 +129,7 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
         raise ValueError(f"{name}: no throttle in the log, so glides can't be told from powered flight")
     fly = airborne(state)
     if not fly.any():
-        raise ValueError(f"{name}: the aircraft never flew (true airspeed above 8 m/s, 10 m up)")
+        raise NeverFlew(f"{name}: the aircraft never flew (true airspeed above 8 m/s, 10 m up)")
     cal = None
     c = calibration(state, name=name)
     if c["ready"]:
@@ -139,12 +145,18 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
 
         cal.warnings = check_log(cal)
         notes += [w.split(": ", 1)[1] for w in cal.warnings]
-    d = state[fly].reset_index(drop=True)
+    known = known_samples(state)
+    d = state[fly & known].reset_index(drop=True)
+    lost = float((fly & ~known).sum() * np.median(np.diff(state.t)))
+    if lost > 0:
+        notes.append(f"{lost:.0f} s of the flight are missing (telemetry dropouts) and left out")
     glides, powered = (steady_windows(d, k).assign(log=name) for k in ("glide", "powered"))
     env = None
     if utc is not None and model.solar is not None:
         env = replay_environment(state, utc)
-    rep = replay_summary(replay(model, state, env, mass, mask=fly))
+    along = replay(model, state, env, mass, mask=fly)
+    rep = replay_summary(along)
+    notes += monitor_faults(along, solar_measured=env is not None and bool(setup.solar_batteries))
     try:
         resistance = fit_resistance(d)["resistance"]
         if not 0 < resistance < 1:
@@ -171,12 +183,28 @@ def analyse_state(name: str, make_state, model: PerformanceModel, setup: LogSetu
     return LogResult(name, state, glides, powered, cal, summary, notes)
 
 
+class NeverFlew(ValueError):
+    """There is no flight in the log."""
+
+
 def analyse_log(path: Path | str, ac: Aircraft, mass: float, scale: float | None = None,
-                temperature: float | None = None) -> LogResult:  # fmt: skip
+                temperature: float | None = None) -> list[LogResult]:  # fmt: skip
+    """The flights in a log file: one, unless a .tlog went on through a restart of the aircraft."""
     path = Path(path)
-    source, utc, rate = _read(path)
-    return analyse_state(path.name, lambda s: flight_state(source, s, rate=rate, name=path.name), ac.model, ac.setup, mass,
-                         utc, scale, temperature)  # fmt: skip
+    parts = _read(path)
+    out = []
+    for i, (source, utc, rate) in enumerate(parts, 1):
+        name = path.name if len(parts) == 1 else f"{path.name} part {i}"
+        try:
+            out.append(analyse_state(name, partial(flight_state, source, rate=rate, name=name), ac.model, ac.setup, mass,
+                                     utc, scale, temperature))  # fmt: skip
+        except NeverFlew:
+            if len(parts) == 1:
+                raise
+            logger.info(f"{name} of {len(parts)}: the aircraft was switched on but did not fly")
+    if not out:
+        raise NeverFlew(f"{path.name}: the aircraft never flew in any of the {len(parts)} times it was switched on")
+    return out
 
 
 def _all(logs: list[LogResult], kind: str) -> pd.DataFrame:
@@ -267,7 +295,7 @@ def fit_results(ac: Aircraft, logs: list[LogResult], check: list[LogResult] = ()
 def fit_logs(ac: Aircraft, logs, check=(), freewheeling=(), mass: float | None = None, scale: float | None = None,
              name: str | None = None, temperature: float | None = None) -> FitResult:  # fmt: skip
     m = mass if mass is not None else ac.mass if ac.mass is not None else ac.model.mass
-    read = lambda paths: [analyse_log(p, ac, m, scale, temperature) for p in paths]  # noqa: E731
+    read = lambda paths: [x for p in paths for x in analyse_log(p, ac, m, scale, temperature)]  # noqa: E731
     return fit_results(ac, read(logs), read(check), freewheeling, m, name)
 
 
@@ -387,7 +415,7 @@ def main(argv=None):
     ap.add_argument("aircraft", type=Path, help="aircraft file, with the predicted model")
     ap.add_argument("logs", type=Path, nargs="+", help=".bin or .tlog files to fit to")
     ap.add_argument("--check", type=Path, nargs="+", default=[], help="logs to test the fitted models on, not fitted to")
-    ap.add_argument("--freewheeling", nargs="+", default=[], metavar="LOG", help="names of logs whose glides had the prop turning")
+    ap.add_argument("--freewheeling", nargs="+", default=[], metavar="LOG", help="names of logs whose glides had the prop turning, as the report gives them")
     ap.add_argument("--mass", type=float, help="take-off mass flown, kg (default: the aircraft file's)")
     ap.add_argument("--airspeed-scale", type=float, help="true over logged airspeed, instead of each log's own estimate")
     ap.add_argument("--temperature", type=float, metavar="DEGC", help="air temperature at the field, for the density (default: the "

@@ -2,7 +2,7 @@
 state: needs-check
 code: branch
 next: "User: the as-built dimensions, mass, propulsion, battery and monitors for local/mace2/mace2_as_built.toml; review the pull request"
-updated: 2026-12-22
+updated: 2026-12-26
 where: "branch claude/project-thread-crzk08, pull request 13"
 ---
 
@@ -59,9 +59,30 @@ MACE0's. Added ([flight_test.md](../flight_test.md) is the procedure):
 - The Windows AVL (`avl.exe`) is an older version with other output columns; its
   model is within 0.12% of the Linux one's.
 
+- A simulated test day in ArduPlane 4.7.3 SITL (`examples/sitl/sitl_test_day.py`): the
+  calibration mission and motor-off legs flown by the autopilot at 8 kg, live telemetry at
+  real time into the live page, and the `.bin` logs through `acdesign-fit`. It found the
+  drag 1.15 times the model's (1.15 put in) and the airspeed scale the simulator's own
+  truth gives (1.065). SITL's motor current is not a propeller's, so its propulsion
+  fit says nothing about ours.
+
+The simulated day also went wrong on purpose, and these were found and fixed:
+
+- A telemetry dropout was drawn as a straight line and counted as steady flight: with a
+  fifth of the telemetry missing, it added 35 false windows to 218 and put the airspeed
+  scale out by 1%. The gap is now left out of the fit, the charts and the calibration.
+- With the solar monitor missing the live page stayed empty for the whole flight. It now
+  goes on without it, with an alarm.
+- With the monitors the wrong way round it showed a nearly full battery and nothing said why.
+  The page and the fit now say so.
+- An error from the first second of telemetry stayed on the page for the whole flight.
+- A restarted tool lost the flight so far. With the same `--record` file it goes on from it.
+- A `.tlog` through a battery change was fitted from its last flight only.
+- The height before the GPS fix (sea level) counted as the lowest of the flight.
+
 ## Not checked
 
-- `acdesign-fit` on a real `.bin` with glides: the logs are not in the repository.
+- `acdesign-fit` on a real aircraft's `.bin` with glides: the logs are not in the repository.
   Fitting MACE0's should give `mace0_model.py`'s hybrid model.
 - The live page fed by Mission Planner itself, and `--fetch` against the forecast
   service (not reachable from where this was written).

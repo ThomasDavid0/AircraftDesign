@@ -64,11 +64,76 @@ def _mavlink():
     return mavlink, MavlinkRecord, MavlinkListener
 
 
+def _tlog_messages(path: str | Path):
+    """The messages of a .tlog, each with its arrival time in _timestamp."""
+    from pymavlink import mavutil
+
+    mlog = mavutil.mavlink_connection(str(path), notimestamps=False, robust_parsing=True)
+    while (m := mlog.recv_msg()) is not None:
+        if m.get_type() != "BAD_DATA":
+            yield m
+
+
+RESUME_WITHIN = 2 * 3600.0  # s since its last message for a .tlog to be of the flight still going on
+CLOCK_SLACK = 10.0  # s the vehicle's clock may move against this computer's within one power-up
+
+
+def _resumed_record(tlog: Path):
+    """The record in a .tlog, to go on with. If the first telemetry to arrive is
+    from another power-up of the vehicle it is dropped: its clock then runs from
+    another moment than the recorded one's."""
+    _, MavlinkRecord, _ = _mavlink()
+
+    class Resumed(MavlinkRecord):
+        checked = True  # while the file is read
+
+        def add(self, msg, arrival=None) -> bool:
+            boot = getattr(msg, "time_boot_ms", None)
+            if not self.checked and boot is not None and arrival is not None and len(self) and self._vehicle(msg):
+                self.checked = True
+                a = self.tables["ATTITUDE"].array()[-1]
+                if abs((arrival - boot / 1e3) - (a[0] - a[1])) > CLOCK_SLACK:
+                    logger.info(f"{tlog.name} is from before the vehicle was last switched on: starting a new record")
+                    self.reset()
+                else:
+                    logger.info(f"going on from the {a[1] / 60:.0f} min already in {tlog.name}")
+            return super().add(msg, arrival)
+
+    rec = Resumed(TELEMETRY_COLUMNS)
+    for m in _tlog_messages(tlog):
+        rec.add(m, float(m._timestamp))
+    if time.time() - rec.last_arrival > RESUME_WITHIN:
+        logger.info(f"{tlog.name} is from an earlier flight: starting a new record, and adding to the file")
+        return MavlinkRecord(TELEMETRY_COLUMNS)
+    rec.checked = False
+    return rec
+
+
+def tlog_records(path: str | Path) -> list:
+    """The telemetry of a .tlog as a MavlinkRecord for each time the vehicle was
+    switched on: a ground station left running through a battery change records
+    several flights in one file, each on a clock from zero."""
+    _, MavlinkRecord, _ = _mavlink()
+    recs = [MavlinkRecord(TELEMETRY_COLUMNS)]
+    for m in _tlog_messages(path):
+        rec, boot = recs[-1], getattr(m, "time_boot_ms", None)
+        if boot is not None and m.get_srcSystem() == rec.sysid and m.get_type() in rec.tables and boot / 1e3 < rec.last_boot - 5.0:
+            rec = MavlinkRecord(TELEMETRY_COLUMNS, sysid=rec.sysid, mission_items=dict(rec.mission_items),
+                                mission_count=rec.mission_count, home=rec.home, ekf_origin=rec.ekf_origin)  # fmt: skip
+            recs.append(rec)
+        rec.add(m, float(m._timestamp))
+    return recs
+
+
 def listen(device: str = "udpin:0.0.0.0:14550", tlog: str | Path | None = None):
     """A started listener on a MAVLink stream (see flightdata's MavlinkListener).
-    With `tlog`, what arrives is also recorded there."""
+    With `tlog`, what arrives is also recorded there; if it has this flight's
+    telemetry already (the tool or the laptop was restarted), the record goes on
+    from it, with the battery counted from the start of the flight."""
     _, _, MavlinkListener = _mavlink()
     src = MavlinkListener(device, extra=TELEMETRY_COLUMNS, tlog=tlog)
+    if tlog is not None and Path(tlog).exists() and Path(tlog).stat().st_size:
+        src.record = _resumed_record(Path(tlog))
     src.name = device
     src.done = False
     return src.start()
@@ -107,16 +172,7 @@ class Replay:
 
     @staticmethod
     def from_tlog(path: str | Path, **kwargs) -> Replay:
-        from pymavlink import mavutil
-
-        mlog = mavutil.mavlink_connection(str(path), notimestamps=False, robust_parsing=True)
-        msgs = []
-        while True:
-            m = mlog.recv_msg()
-            if m is None:
-                break
-            if m.get_type() != "BAD_DATA":
-                msgs.append(_Msg(float(m._timestamp), m))
+        msgs = [_Msg(float(m._timestamp), m) for m in _tlog_messages(path)]
         return Replay(msgs, name=Path(path).name, **kwargs)
 
     @staticmethod

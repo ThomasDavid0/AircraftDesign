@@ -25,7 +25,7 @@ The repository is public on GitHub (ThomasDavid0/AircraftDesign).
 | `src/acdesign/data/` | Package data: atmosphere table, AVL keywords, UIUC airfoils and polars, mass budget |
 | `examples/solar_plane/mace0/` | MACE0 model and its comparison with flight tests |
 | `examples/solar_plane/mace2/` | MACE2 as built (`mace2_as_built.toml`, placeholders only, and the files made from it for the flight-test tools; the real ones are in the ignored `local/mace2/`); design options 1-3, their sweeps and the performance summary |
-| `examples/sitl/` | ArduPlane SITL: calibration flight and fit, the SITL mission and a Lua scripted path against their predictions, telemetry out for the live tool |
+| `examples/sitl/` | ArduPlane SITL: calibration flight and fit, the SITL mission and a Lua scripted path against their predictions, telemetry out for the live tool; `sitl_test_day.py`: the flight-test procedure's flights with dropouts, restarts and wrong battery monitors |
 | `examples/february/` | A February mission at the stand-in Chile site: feasibility, Monte Carlo and an optimised plan |
 | `examples/f3a/` | F3A aerobatic model in AVL |
 | `tests/` | pytest suite |

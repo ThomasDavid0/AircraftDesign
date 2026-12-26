@@ -19,11 +19,27 @@ not:
   measured so far if that differs from it by 2% or more; the model's low-high range, mAh in all, margin over the reserve and the point
   of no return.
 
-Alarms appear along the top: no telemetry for 10 s, measured power outside the model's band for a
-minute, the airspeed calibration, a battery voltage well below what the charge count
-says, landing below the reserve or going below it on the way, the point of no
-return within five minutes, next legs that cannot be flown, and no measured
-wind (below).
+Alarms appear along the top: no telemetry for 10 s, measured power outside the
+model's band for a minute, the airspeed calibration, a battery voltage well below
+what the charge count says, landing below the reserve or going below it on the way,
+the point of no return within five minutes, next legs that cannot be flown, no
+measured wind (below), and battery monitors that look wrong: the solar one missing,
+the two the wrong way round, or one that reads nothing or backwards. With the solar
+monitor missing the page goes on without it, and the charge shown is too low by what
+the cells put in. Without the propulsion monitor there is no page, and the error
+says which monitors there are.
+
+## When the link or the laptop drops out
+
+- **No telemetry**: the header counts the seconds since the last message. The page
+  keeps the last state, and the battery count catches up when the link
+  returns, from the monitor's own energy count. The charts leave the gap out.
+- **The tool or the laptop restarted**: start it again with the same command. With
+  the same `--record` file it goes on from the flight so far, with the battery
+  counted from takeoff. Without `--record`, it starts from the
+  voltage under load.
+- **The autopilot restarted**: its clock and energy count start again, so the page
+  does too, with an alarm for two minutes and the charge taken from the voltage.
 
 ## When there is no measured wind
 
@@ -129,7 +145,7 @@ uv run acdesign-live --aircraft path/to/aircraft.json --listen udpin:0.0.0.0:145
 4. Open <http://127.0.0.1:8050> in a browser, full screen (F11). It refreshes
    every 2 s. The header shows how long ago the last message came.
 
-Start the tool before takeoff if you can: the battery's starting charge is read
+Use `--record`, with a new file name for each day. Start the tool before takeoff if you can: the battery's starting charge is read
 from the voltage at rest. Started in flight, it reads it from the voltage
 corrected for the current, which is less certain, and says so.
 
